@@ -5,6 +5,7 @@
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_log.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
+#include "tensorflow/lite/micro/micro_time.h"
 #include "tensorflow/lite/micro/schema/schema_generated.h"
 
 namespace {
@@ -35,14 +36,20 @@ extern "C" void hello_world_check_run(void) {
     return;
   }
   for (float x : inputs) {
+    const uint32_t start = tflite::GetCurrentTimeTicks();
     interpreter->input(0)->data.f[0] = x;
     if (interpreter->Invoke() != kTfLiteOk) {
       MicroPrintf("hello_world: invoke failed");
       return;
     }
     const float y = interpreter->output(0)->data.f[0];
-    MicroPrintf("hello_world x=%d y_milli=%d", (int)(x * 1000.0f),
-                (int)(y * 1000.0f));
+    const uint32_t elapsed = tflite::GetCurrentTimeTicks() - start;
+    const uint32_t elapsed_us = static_cast<uint32_t>(
+        (static_cast<uint64_t>(elapsed) * 1000000ULL) /
+        tflite::ticks_per_second());
+    MicroPrintf("hello_world x=%d y_milli=%d time_us=%lu",
+                (int)(x * 1000.0f), (int)(y * 1000.0f),
+                (unsigned long)elapsed_us);
   }
   MicroPrintf("hello_world: passed");
 }
