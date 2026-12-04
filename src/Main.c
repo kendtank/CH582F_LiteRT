@@ -12,6 +12,8 @@
 
 #include "CH58x_common.h"
 
+void cdc_cpp_check_run(void);
+
 uint8_t TxBuff[] = "This is a tx exam\r\n";
 uint8_t RxBuff[100];
 uint8_t trigB;
@@ -28,6 +30,8 @@ int main()
     uint8_t len;
 
     SetSysClock(CLK_SOURCE_PLL_60MHz);
+
+    cdc_cpp_check_run();
 
     /* 配置串口1：先配置IO口模式，再配置串口 */
     GPIOA_SetBits(GPIO_Pin_9);

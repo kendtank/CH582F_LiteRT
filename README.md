@@ -39,3 +39,6 @@ platform/ch582f/     CH582F 平台适配，如日志、计时、系统初始化
 models/              模型字节数组、模型来源及输入输出说明
 third_party/         TFLM 和所需第三方依赖，记录来源和版本
 docs/                移植步骤、测试结果和内存分析
+
+
+/home/kend/Guanxin/work/CH58X/flash_ch582f.sh  /home/kend/Guanxin/work/CH58X/CH583/CH582_USB_ISP.INI  /home/kend/Guanxin/work/CH58X/WorkSpeace/CH582F_LiteRT/obj/CH582F_LiteRT.hex

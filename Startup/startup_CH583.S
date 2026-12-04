@@ -196,6 +196,9 @@ handle_reset:
     or  a5,a5,a3
     sw  a5,72(a4)
 
+	/* Run C/C++ static constructors after RAM initialization. */
+	call __libc_init_array
+
 	la t0, main
 	csrw mepc, t0
 	
