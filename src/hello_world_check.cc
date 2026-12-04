@@ -6,14 +6,16 @@
 #include "tensorflow/lite/micro/micro_log.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/micro/micro_time.h"
+#include "tensorflow/lite/micro/recording_micro_interpreter.h"
 #include "tensorflow/lite/micro/schema/schema_generated.h"
 
 namespace {
 using Resolver = tflite::MicroMutableOpResolver<1>;
-constexpr int kArenaSize = 3000;
+// RecordingMicroAllocator needs extra space for its accounting metadata.
+constexpr int kArenaSize = 4096;
 alignas(16) static uint8_t arena[kArenaSize];
 static Resolver resolver;
-static tflite::MicroInterpreter* interpreter;
+static tflite::RecordingMicroInterpreter* interpreter;
 static bool initialized;
 
 bool Setup() {
@@ -21,9 +23,11 @@ bool Setup() {
   if (resolver.AddFullyConnected() != kTfLiteOk) return false;
   const tflite::Model* model = tflite::GetModel(g_hello_world_float_model_data);
   if (model->version() != TFLITE_SCHEMA_VERSION) return false;
-  static tflite::MicroInterpreter instance(model, resolver, arena, kArenaSize);
+  static tflite::RecordingMicroInterpreter instance(model, resolver, arena,
+                                                   kArenaSize);
   interpreter = &instance;
   if (interpreter->AllocateTensors() != kTfLiteOk) return false;
+  interpreter->GetMicroAllocator().PrintAllocations();
   initialized = true;
   return true;
 }
@@ -47,9 +51,15 @@ extern "C" void hello_world_check_run(void) {
     const uint32_t elapsed_us = static_cast<uint32_t>(
         (static_cast<uint64_t>(elapsed) * 1000000ULL) /
         tflite::ticks_per_second());
-    MicroPrintf("hello_world x=%d y_milli=%d time_us=%lu",
+    const float error = fabsf(sinf(x) - y);
+    MicroPrintf("hello_world x=%d y_milli=%d error_milli=%d time_us=%lu",
                 (int)(x * 1000.0f), (int)(y * 1000.0f),
+                (int)(error * 1000.0f),
                 (unsigned long)elapsed_us);
+    if (error > 0.05f) {
+      MicroPrintf("hello_world: accuracy failed");
+      return;
+    }
   }
   MicroPrintf("hello_world: passed");
 }
