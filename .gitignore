@@ -12,3 +12,9 @@
 # 最终固件可由源码重新生成
 *.hex
 *.bin
+
+# tf 训练导出
+*.tflite
+
+# pycache
+__pycache__/
