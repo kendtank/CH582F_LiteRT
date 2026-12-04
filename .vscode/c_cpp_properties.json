@@ -1,0 +1,20 @@
+{
+  "configurations": [
+    {
+      "name": "CH582F",
+      "compilerPath": "/usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC/bin/riscv-none-embed-gcc",
+      "intelliSenseMode": "gcc-riscv32",
+      "cStandard": "gnu99",
+      "cppStandard": "gnu++17",
+      "includePath": [
+        "${workspaceFolder}",
+        "${workspaceFolder}/third_party/flatbuffers/include",
+        "${workspaceFolder}/third_party/kissfft",
+        "${workspaceFolder}/StdPeriphDriver/inc",
+        "${workspaceFolder}/RVMSIS"
+      ],
+      "defines": ["DEBUG=1", "TF_LITE_USE_GLOBAL_CMATH_FUNCTIONS", "TF_LITE_USE_GLOBAL_MAX", "TF_LITE_USE_GLOBAL_MIN"]
+    }
+  ],
+  "version": 4
+}
