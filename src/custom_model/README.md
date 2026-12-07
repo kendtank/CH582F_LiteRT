@@ -162,3 +162,24 @@ make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 PROFILE=1
 关闭 profiler 的五轮耗时为 `1719116 / 1719115 / 1719016 / 1719115 / 1719017 µs`。节点 4 平均为 6,116,117.2 tick，约加速 3.82 倍。关闭 profiler 的 Flash 由 147,996 B 增至 148,700 B，RAM 均为 21,648 B。
 
 节点 4 的实机逐元素对照已通过。四组输入均打印 `node=4 elements=2240 max_abs_diff=0`，共比较 8,960 个 INT8 输出值，全部与参考实现一致。串口最终打印 `conv_check: all patterns passed`，Arena 实际分配 13,676 B。
+
+### 节点 6 的 INT8 `1×1` 卷积实验
+
+节点 6 的输入、权重和输出形状为 `[1,4,5,32]`、`[48,1,1,32]` 和 `[1,4,5,48]`。步幅和膨胀均为 1，实际无需补零。权重按 48 个输出通道量化，零点为 0，融合激活为 ReLU6。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NODE6=1 PROFILE=1
+```
+
+三个 HEX 分别位于 `obj/custom_model/O2/pointwise-check/node6/`、`obj/custom_model/O2/pointwise/node6/` 和 `obj/custom_model/O2/profile/pointwise/node6/`。对照版四组输入均应显示 `node=6 elements=960 max_abs_diff=0`。性能版和 profiler 版都跳过首轮，取后五轮。对照仅优化节点 2、4 的结果，整轮基准为 1,719.076 ms，节点 6 基准为 13,466,268 tick（224.438 ms）。
+
+四组实机对照各比较 960 个输出，共 3,840 个 INT8 值与参考实现逐元素一致，最大绝对差为 0。测速版全零输入的最终输出均为 `0`，量化参数一致。
+
+| 指标 | 优化节点 2、4 | 优化节点 2、4、6 | 耗时降幅 |
+| --- | ---: | ---: | ---: |
+| 整轮 `Invoke()`（关闭 profiler） | 1,719.076 ms | 1,527.859 ms | 11.12% |
+| 节点 6（开启 profiler） | 224.438 ms | 55.772 ms | 75.15% |
+
+测速版第 2 至 6 轮耗时为 `1527857 / 1527857 / 1527857 / 1527865 / 1527857 µs`，节点 6 平均为 3,346,332.4 tick。关闭 profiler 时，Flash 增加 672 B 至 149,372 B，RAM 均为 21,648 B。

@@ -98,9 +98,17 @@ TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
 
 template <bool Compare>
 TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+#ifdef CH582F_POINTWISE_NODE6
+  if (Matches(*node, 23, 5, 4, 24)) {
+    return EvalPointwise<6, 32, 48, Compare>(context, node);
+  }
+  constexpr bool kCompareNode4 = false;
+#elif defined(CH582F_POINTWISE_NODE4)
+  constexpr bool kCompareNode4 = Compare;
+#endif
 #ifdef CH582F_POINTWISE_NODE4
   if (Matches(*node, 21, 9, 7, 22)) {
-    return EvalPointwise<4, 24, 32, Compare>(context, node);
+    return EvalPointwise<4, 24, 32, kCompareNode4>(context, node);
   }
   constexpr bool kCompareNode2 = false;
 #else
