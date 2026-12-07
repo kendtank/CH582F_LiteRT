@@ -1,15 +1,12 @@
 PROJECT := CH582F_LiteRT
 PROJECT_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 EXAMPLE ?= hello_world
-ifeq ($(EXAMPLE),hello_world)
-OBJDIR := $(PROJECT_ROOT)/obj
-OTHER_EXAMPLE := src/custom_model/%
-else ifeq ($(EXAMPLE),custom_model)
-OBJDIR := $(PROJECT_ROOT)/obj/custom_model
-OTHER_EXAMPLE := src/hello_world/%
-else
-$(error Unknown EXAMPLE '$(EXAMPLE)'. Use hello_world or custom_model.)
+EXAMPLES := hello_world custom_model timing_test
+ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
+$(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
+OBJDIR := $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))
+OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
 TOOLCHAIN ?= $(MRS_TOOLCHAIN)
@@ -39,7 +36,7 @@ EXCLUDED_C := %/CH58x_usbhostClass.c %/CH58x_usbhostBase.c %/CH58x_uart3.c %/CH5
 EXCLUDED_CC := tensorflow/lite/micro/debug_log.cc tensorflow/lite/micro/micro_time.cc tensorflow/lite/micro/system_setup.cc
 
 C_SOURCES := $(filter-out $(EXCLUDED_C) model_pipeline/% examples/diagnostics/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.c' -print | sed 's#^./##'))
-CC_SOURCES := $(filter-out model_pipeline/% examples/diagnostics/% $(OTHER_EXAMPLE) $(EXCLUDED_CC),$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cc' -print | sed 's#^./##'))
+CC_SOURCES := $(filter-out model_pipeline/% examples/diagnostics/% $(OTHER_EXAMPLES) $(EXCLUDED_CC),$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cc' -print | sed 's#^./##'))
 CPP_SOURCES := $(filter-out model_pipeline/% examples/diagnostics/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cpp' -print | sed 's#^./##'))
 ASM_SOURCES := $(shell cd $(PROJECT_ROOT) && find . -type f \( -name '*.S' -o -name '*.s' \) -print | sed 's#^./##')
 

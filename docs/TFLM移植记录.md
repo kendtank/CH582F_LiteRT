@@ -208,7 +208,7 @@ undefined reference to `_fini'
 | `micro_time.cc` | `platform/ch582f/tflm_micro_time.cc` | 用 `GetSysClock()` 和 SysTick 计数提供活动态计时 |
 | `system_setup.cc` | `platform/ch582f/tflm_system_setup.cc` | 配置自由运行 SysTick，不启用其计数中断 |
 
-`.cproject` 排除了 TFLM 的三个默认 `.cc` 实现。应用先初始化系统时钟和 CDC，再调用 `InitializeTarget()`。CDC 日志及非零计时已在板上观察到，但 SysTick 的频率换算**尚未用独立计时方法校准**，深睡期间的行为也尚未验证。`DebugLog` 使用固定缓冲区，过长消息会截断，CDC 未就绪时日志会丢失。
+`.cproject` 排除了 TFLM 的三个默认 `.cc` 实现。应用先初始化系统时钟和 CDC，再调用 `InitializeTarget()`。SysTick 已在运行状态下通过 USB CDC 与主机单调时钟对照。60 秒与 120 秒采样的累计时间差分别为 −0.353 ms 和 +0.263 ms，继续按标称 60 MHz 换算推理耗时。深睡期间的行为尚未验证。[实机测试结果](../src/timing_test/README.md#ch582f-实机结果)`DebugLog` 使用固定缓冲区，过长消息会截断，CDC 未就绪时日志会丢失。
 
 接入计时文件时曾报 `CH58x_common.h: No such file or directory`：C 编译器有 SDK 头文件路径，C++ 编译器没有。将 `../StdPeriphDriver/inc` 和 `../RVMSIS` 加入 C++ Include paths 后解决。
 
@@ -279,7 +279,7 @@ Arena 实际记录值为 13676 B，静态预留 16384 B；记录器也有开销�
 
 ## 10. 待办与优化顺序
 
-1. **校准计时并逐算子统计**：打印 `GetSysClock()`，用独立时间参考验证 SysTick，并接入 TFLM profiler，定位真实耗时热点。
+1. **逐算子统计**：接入 TFLM profiler，利用已验证的 SysTick 计时定位耗时热点。
 2. **比较 `-Os` 和 `-O2`**：在相同模型、输入和工具链下比较耗时、Flash、RAM 和输出，记录结果。
 3. **比较 GCC 8 和 GCC 12**：保持其他条件一致，验证兼容性、输出一致性及构建大小、耗时。
 4. **评估热点算子优化**：根据 profiler 结果调查适用的 RISC-V INT8 内核，确认指令集、ABI、量化结果和内存开销，再与参考实现逐项比对。
