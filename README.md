@@ -32,3 +32,5 @@
 平台相关代码位于 `platform/ch582f/`，模型数组位于 `models/`。早期的 C++ 和日志检查保存在 `examples/diagnostics/`。自定义 INT8 模型有独立的固件入口，构建和烧录步骤见[自定义模型示例](src/custom_model/README.md)。
 
 构建、烧录和日志查看命令见 [构建烧录日志命令](构建烧录日志命令.md)。
+
+自定义模型的性能基准、复测命令和实测数据见 [整模型 A/B 测试](src/custom_model/ab/README.md)。逐节点优化历史见 [算子优化实验](docs/自定义模型算子优化实验.md)。
