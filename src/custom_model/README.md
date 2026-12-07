@@ -111,3 +111,31 @@ make -j8 EXAMPLE=custom_model OPT=O2 PROFILE=1
 | 10 | `LOGISTIC` | 5,696.0 | 0.095 | 0.004% |
 
 `CONV_2D` 和 `DEPTHWISE_CONV_2D` 合计占 **98.84%**。单个节点中，`CONV_2D` 的节点 2（649.6 ms）和节点 0（616.6 ms）耗时最高。
+
+### 节点 2 的 INT8 `1×1` 卷积实验
+
+固件内嵌模型显示，节点 2 的输入、权重、偏置和输出形状分别为 `[1,14,20,12]`、`[24,1,1,12]`、`[24]` 和 `[1,14,20,24]`。步幅和膨胀均为 1，`SAME` 实际无需补零。权重按 24 个输出通道量化，零点为 0，融合激活为 ReLU6。
+
+先烧录逐元素对照固件。它用量化零点、固定种子的伪随机值、全 `-128`、全 `127` 四组模型输入生成节点 2 的激活，每组比较 6,720 个输出元素。四组都应打印 `max_abs_diff=0`，最后打印 `conv_check: all patterns passed`。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=2
+```
+
+烧录 `obj/custom_model/O2/pointwise-check/CH582F_LiteRT.hex`。随后用快路径固件对比整轮 `time_us`，再用快路径 profiler 固件对比节点 2 的 tick。各跳过首轮，取后五轮。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 PROFILE=1
+```
+
+两个 HEX 分别位于 `obj/custom_model/O2/pointwise/` 和 `obj/custom_model/O2/profile/pointwise/`。快路径沿用 TFLM 的逐通道缩放、舍入和饱和，直接将计算结果写入输出张量，无新增 scratch。
+
+CH582F 实机对照中，四组输入各比较 6,720 个元素，共 26,880 个元素，最大绝对差均为 0。性能统计按约定剔除首轮，取接下来的五轮。
+
+| 指标 | 参考实现 | 快路径 | 耗时降幅 |
+| --- | ---: | ---: | ---: |
+| 整轮 `Invoke()`（关闭 profiler） | 2,483.398 ms | 2,014.139 ms | 18.90% |
+| 节点 2（开启 profiler） | 649.578 ms | 169.915 ms | 73.84% |
+
+快路径版整轮五次耗时为 `2014075 / 2014075 / 2014150 / 2014246 / 2014150 µs`，模型输出均为 `0`。Profiler 版节点 2 平均为 10,194,926.6 tick，约为参考实现的 3.82 倍速度。关闭 profiler 时，链接器报告 Flash 从 147,324 B 增至 147,996 B（增加 672 B），RAM 均为 21,648 B。

@@ -22,6 +22,10 @@ extern "C" {
 #include "operator_profiler.h"
 #endif
 
+#ifdef CH582F_POINTWISE_MODE
+#include "pointwise_conv.h"
+#endif
+
 namespace {
 #ifdef CH582F_MODEL_PROFILE
 OperatorProfiler profiler;
@@ -82,8 +86,13 @@ int main() {
 
   const tflite::Model* model = tflite::GetModel(g_model_int8_data);
   static Resolver resolver;
+#ifdef CH582F_POINTWISE_MODE
+  const auto conv = pointwise::Registration();
+#else
+  const auto conv = tflite::Register_CONV_2D();
+#endif
   if (model->version() != TFLITE_SCHEMA_VERSION ||
-      resolver.AddConv2D() != kTfLiteOk ||
+      resolver.AddConv2D(conv) != kTfLiteOk ||
       resolver.AddDepthwiseConv2D() != kTfLiteOk ||
       resolver.AddMean() != kTfLiteOk ||
       resolver.AddFullyConnected() != kTfLiteOk ||
@@ -111,6 +120,25 @@ int main() {
       output->bytes != sizeof(int8_t)) {
     Stop("expected INT8 input and a single INT8 output value");
   }
+
+#if CH582F_POINTWISE_MODE == 2
+  for (unsigned pattern = 0; pattern < 4; ++pattern) {
+    uint32_t seed = 1234;
+    for (size_t i = 0; i < input->bytes; ++i) {
+      seed = seed * 1664525u + 1013904223u;
+      const int value = pattern == 0 ? input->params.zero_point
+                       : pattern == 1 ? static_cast<int>(seed >> 24) - 128
+                       : pattern == 2 ? -128 : 127;
+      input->data.int8[i] = static_cast<int8_t>(value);
+    }
+    MicroPrintf("conv_check pattern=%u", pattern);
+    pointwise::checked = false;
+    if (interpreter.Invoke() != kTfLiteOk || !pointwise::checked) {
+      Stop("conv_check failed");
+    }
+  }
+  Stop("conv_check: all patterns passed");
+#endif
 
   while (true) {
     if (CDC_IsReady()) {

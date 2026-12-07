@@ -20,7 +20,19 @@ PROFILE_FLAGS := -DCH582F_MODEL_PROFILE
 else ifneq ($(PROFILE),0)
 $(error Unknown PROFILE '$(PROFILE)'. Use 0 or 1.)
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)
+POINTWISE ?= 0
+ifneq ($(POINTWISE),0)
+ifeq ($(filter $(POINTWISE),1 2),)
+$(error POINTWISE must be 0 (reference), 1 (fast), or 2 (compare).)
+endif
+ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
+$(error POINTWISE requires EXAMPLE=custom_model OPT=O2.)
+endif
+ifeq ($(POINTWISE)/$(PROFILE),2/1)
+$(error POINTWISE=2 cannot be used for profiling.)
+endif
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -74,6 +86,16 @@ endif
 endif
 $(OBJDIR)/src/custom_model/main.o: CXXFLAGS += $(PROFILE_FLAGS)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/operator_profiler.h
+endif
+
+ifneq ($(POINTWISE),0)
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
+$(error POINTWISE requires GCC 8.2.0.)
+endif
+endif
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/pointwise_conv.h
 endif
 
 .DEFAULT_GOAL := all
