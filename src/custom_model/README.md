@@ -139,3 +139,26 @@ CH582F 实机对照中，四组输入各比较 6,720 个元素，共 26,880 个�
 | 节点 2（开启 profiler） | 649.578 ms | 169.915 ms | 73.84% |
 
 快路径版整轮五次耗时为 `2014075 / 2014075 / 2014150 / 2014246 / 2014150 µs`，模型输出均为 `0`。Profiler 版节点 2 平均为 10,194,926.6 tick，约为参考实现的 3.82 倍速度。关闭 profiler 时，链接器报告 Flash 从 147,324 B 增至 147,996 B（增加 672 B），RAM 均为 21,648 B。
+
+### 节点 4 的 INT8 `1×1` 卷积实验
+
+节点 4 的输入、权重和输出形状分别为 `[1,7,10,24]`、`[32,1,1,24]` 和 `[1,7,10,32]`。步幅和膨胀均为 1，实际无需补零。权重按输出通道量化，零点为 0，融合激活为 ReLU6。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=2 POINTWISE_NODE4=1
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 PROFILE=1
+```
+
+以上三份 HEX 分别位于 `obj/custom_model/O2/pointwise-check/node4/`、`obj/custom_model/O2/pointwise/node4/` 和 `obj/custom_model/O2/profile/pointwise/node4/`。先跑对照版，四组都应打印 `conv_check node=4 elements=2240 max_abs_diff=0`。随后对照仅优化节点 2 的固件，比较整轮耗时（2,014.139 ms）和节点 4 耗时（389.045 ms）。两项性能测量均跳过首轮，取接下来五轮。
+
+实机性能取第 2 至 6 轮，全零输入的最终 INT8 输出均为 `0`，量化参数与基准一致。
+
+| 指标 | 仅优化节点 2 | 同时优化节点 2、4 | 耗时降幅 |
+| --- | ---: | ---: | ---: |
+| 整轮 `Invoke()`（关闭 profiler） | 2,014.139 ms | 1,719.076 ms | 14.65% |
+| 节点 4（开启 profiler） | 389.045 ms | 101.935 ms | 73.80% |
+
+关闭 profiler 的五轮耗时为 `1719116 / 1719115 / 1719016 / 1719115 / 1719017 µs`。节点 4 平均为 6,116,117.2 tick，约加速 3.82 倍。关闭 profiler 的 Flash 由 147,996 B 增至 148,700 B，RAM 均为 21,648 B。
+
+节点 4 的实机逐元素对照已通过。四组输入均打印 `node=4 elements=2240 max_abs_diff=0`，共比较 8,960 个 INT8 输出值，全部与参考实现一致。串口最终打印 `conv_check: all patterns passed`，Arena 实际分配 13,676 B。

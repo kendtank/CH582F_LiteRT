@@ -32,7 +32,16 @@ ifeq ($(POINTWISE)/$(PROFILE),2/1)
 $(error POINTWISE=2 cannot be used for profiling.)
 endif
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)
+POINTWISE_NODE4 ?= 0
+ifeq ($(POINTWISE_NODE4),1)
+ifeq ($(POINTWISE),0)
+$(error POINTWISE_NODE4=1 requires POINTWISE=1 or POINTWISE=2.)
+endif
+NODE4_FLAGS := -DCH582F_POINTWISE_NODE4
+else ifneq ($(POINTWISE_NODE4),0)
+$(error POINTWISE_NODE4 must be 0 or 1.)
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE4)),/node4)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -94,7 +103,7 @@ ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
 $(error POINTWISE requires GCC 8.2.0.)
 endif
 endif
-$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE)
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE) $(NODE4_FLAGS)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/pointwise_conv.h
 endif
 

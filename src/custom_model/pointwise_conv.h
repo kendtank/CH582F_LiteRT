@@ -8,24 +8,19 @@
 
 namespace pointwise {
 
-// Tensor indices of node 2 in the bundled INT8 model.
-inline constexpr int kInput = 19;
-inline constexpr int kWeights = 13;
-inline constexpr int kBias = 11;
-inline constexpr int kOutput = 20;
 inline bool checked = false;
 
-inline bool IsTarget(const TfLiteNode& node) {
+inline bool Matches(const TfLiteNode& node, int input, int weights, int bias,
+                    int output) {
   return node.inputs->size == 3 && node.outputs->size == 1 &&
-         node.inputs->data[0] == kInput && node.inputs->data[1] == kWeights &&
-         node.inputs->data[2] == kBias && node.outputs->data[0] == kOutput;
+         node.inputs->data[0] == input && node.inputs->data[1] == weights &&
+         node.inputs->data[2] == bias && node.outputs->data[0] == output;
 }
 
-template <bool Compare>
-TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+template <int Node, int kInputDepth, int kOutputDepth, bool Compare>
+TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
   using namespace tflite::micro;
   const auto reference = Register_CONV_2D().invoke;
-  if (!IsTarget(*node)) return reference(context, node);
 
   const auto* input = GetEvalInput(context, node, kConvInputTensor);
   const auto* weights = GetEvalInput(context, node, kConvWeightsTensor);
@@ -37,8 +32,6 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   const auto in = GetTensorShape(input);
   const auto filter = GetTensorShape(weights);
   const auto out = GetTensorShape(output);
-  constexpr int kInputDepth = 12;
-  constexpr int kOutputDepth = 24;
   if (input->type != kTfLiteInt8 || weights->type != kTfLiteInt8 ||
       bias->type != kTfLiteInt32 || output->type != kTfLiteInt8 ||
       in.DimensionsCount() != 4 || filter.DimensionsCount() != 4 ||
@@ -52,7 +45,8 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
       params.dilation_width_factor != 1 || params.padding_values.height != 0 ||
       params.padding_values.width != 0 || params.weights_offset != 0) {
     if constexpr (Compare) {
-      MicroPrintf("conv_check: node 2 did not meet fast path conditions");
+      MicroPrintf("conv_check: node %d did not meet fast path conditions",
+                  Node);
       return kTfLiteError;
     }
     return reference(context, node);
@@ -94,12 +88,28 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
     }
   }
   if constexpr (Compare) {
-    MicroPrintf("conv_check node=2 elements=%d max_abs_diff=%d",
+    MicroPrintf("conv_check node=%d elements=%d max_abs_diff=%d", Node,
                 pixels * kOutputDepth, max_abs_diff);
     if (max_abs_diff != 0) return kTfLiteError;
     checked = true;
   }
   return kTfLiteOk;
+}
+
+template <bool Compare>
+TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+#ifdef CH582F_POINTWISE_NODE4
+  if (Matches(*node, 21, 9, 7, 22)) {
+    return EvalPointwise<4, 24, 32, Compare>(context, node);
+  }
+  constexpr bool kCompareNode2 = false;
+#else
+  constexpr bool kCompareNode2 = Compare;
+#endif
+  if (Matches(*node, 19, 13, 11, 20)) {
+    return EvalPointwise<2, 12, 24, kCompareNode2>(context, node);
+  }
+  return tflite::Register_CONV_2D().invoke(context, node);
 }
 
 inline TFLMRegistration Registration() {
