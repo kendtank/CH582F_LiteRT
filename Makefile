@@ -11,7 +11,16 @@ EXAMPLES := hello_world custom_model timing_test
 ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
 $(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)
+PROFILE ?= 0
+ifeq ($(PROFILE),1)
+ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
+$(error PROFILE=1 requires EXAMPLE=custom_model OPT=O2.)
+endif
+PROFILE_FLAGS := -DCH582F_MODEL_PROFILE
+else ifneq ($(PROFILE),0)
+$(error Unknown PROFILE '$(PROFILE)'. Use 0 or 1.)
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -57,6 +66,17 @@ OBJECTS := $(C_OBJECTS) $(CC_OBJECTS) $(CPP_OBJECTS) $(ASM_OBJECTS)
 ELF := $(OBJDIR)/$(PROJECT).elf
 HEX := $(OBJDIR)/$(PROJECT).hex
 
+ifeq ($(PROFILE),1)
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
+$(error PROFILE=1 requires GCC 8.2.0.)
+endif
+endif
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += $(PROFILE_FLAGS)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/operator_profiler.h
+endif
+
+.DEFAULT_GOAL := all
 .PHONY: all clean size
 
 all: $(HEX)

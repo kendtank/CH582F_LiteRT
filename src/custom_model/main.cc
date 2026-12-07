@@ -18,7 +18,15 @@ extern "C" {
 #include "tensorflow/lite/micro/schema/schema_generated.h"
 #include "tensorflow/lite/micro/system_setup.h"
 
+#ifdef CH582F_MODEL_PROFILE
+#include "operator_profiler.h"
+#endif
+
 namespace {
+#ifdef CH582F_MODEL_PROFILE
+OperatorProfiler profiler;
+#endif
+
 using Resolver = tflite::MicroMutableOpResolver<5>;
 constexpr int kArenaSize = 16 * 1024;
 alignas(16) uint8_t arena[kArenaSize];
@@ -36,6 +44,9 @@ void RunInference(tflite::RecordingMicroInterpreter& interpreter,
   memset(input.data.int8, static_cast<uint8_t>(input.params.zero_point),
          input.bytes);
 
+#ifdef CH582F_MODEL_PROFILE
+  profiler.Reset();
+#endif
   const uint32_t start = tflite::GetCurrentTimeTicks();
   if (interpreter.Invoke() != kTfLiteOk) {
     MicroPrintf("test_model: invoke failed");
@@ -52,6 +63,11 @@ void RunInference(tflite::RecordingMicroInterpreter& interpreter,
               static_cast<unsigned long>(output.params.scale * 1000000.0f),
               output.params.zero_point, static_cast<unsigned long>(elapsed_us));
   MicroPrintf("test_model: passed");
+#ifdef CH582F_MODEL_PROFILE
+  static unsigned long run = 0;
+  const auto* subgraph = tflite::GetModel(g_model_int8_data)->subgraphs()->Get(0);
+  profiler.Log(++run, elapsed, subgraph->operators()->size());
+#endif
 }
 }  // namespace
 
@@ -75,8 +91,14 @@ int main() {
     Stop("model setup failed");
   }
 
-  static tflite::RecordingMicroInterpreter interpreter(model, resolver, arena,
-                                                        kArenaSize);
+  static tflite::RecordingMicroInterpreter interpreter(
+      model, resolver, arena, kArenaSize, nullptr,
+#ifdef CH582F_MODEL_PROFILE
+      &profiler
+#else
+      nullptr
+#endif
+  );
   if (interpreter.AllocateTensors() != kTfLiteOk) {
     Stop("tensor allocation failed");
   }
