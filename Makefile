@@ -11,12 +11,13 @@ EXAMPLES := hello_world custom_model timing_test
 ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
 $(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
-OBJDIR := $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
 TOOLCHAIN ?= $(MRS_TOOLCHAIN)
-PREFIX := $(TOOLCHAIN)/bin/riscv-none-embed-
+TOOLCHAIN_PREFIX ?= riscv-none-embed-
+PREFIX := $(TOOLCHAIN)/bin/$(TOOLCHAIN_PREFIX)
 CC := "$(PREFIX)gcc"
 CXX := "$(PREFIX)g++"
 OBJCOPY := "$(PREFIX)objcopy"
