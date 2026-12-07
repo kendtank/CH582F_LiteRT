@@ -59,7 +59,16 @@ STEM_FLAGS := -DCH582F_STEM_CONV
 else ifneq ($(STEM_CONV),0)
 $(error STEM_CONV must be 0 or 1.)
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)
+DEPTHWISE_NODE1 ?= 0
+ifeq ($(DEPTHWISE_NODE1),1)
+ifneq ($(STEM_CONV),1)
+$(error DEPTHWISE_NODE1=1 requires STEM_CONV=1.)
+endif
+DEPTHWISE_FLAGS := -DCH582F_DEPTHWISE_NODE1
+else ifneq ($(DEPTHWISE_NODE1),0)
+$(error DEPTHWISE_NODE1 must be 0 or 1.)
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -121,8 +130,11 @@ ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
 $(error POINTWISE requires GCC 8.2.0.)
 endif
 endif
-$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE) $(NODE4_FLAGS) $(NODE6_FLAGS) $(STEM_FLAGS)
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE) $(NODE4_FLAGS) $(NODE6_FLAGS) $(STEM_FLAGS) $(DEPTHWISE_FLAGS)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/pointwise_conv.h
+ifeq ($(DEPTHWISE_NODE1),1)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/depthwise_fast.h
+endif
 endif
 
 .DEFAULT_GOAL := all

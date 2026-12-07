@@ -25,6 +25,9 @@ extern "C" {
 #ifdef CH582F_POINTWISE_MODE
 #include "pointwise_conv.h"
 #endif
+#ifdef CH582F_DEPTHWISE_NODE1
+#include "depthwise_fast.h"
+#endif
 
 namespace {
 #ifdef CH582F_MODEL_PROFILE
@@ -91,9 +94,14 @@ int main() {
 #else
   const auto conv = tflite::Register_CONV_2D();
 #endif
+#ifdef CH582F_DEPTHWISE_NODE1
+  const auto depthwise = depthwise_fast::Registration();
+#else
+  const auto depthwise = tflite::Register_DEPTHWISE_CONV_2D();
+#endif
   if (model->version() != TFLITE_SCHEMA_VERSION ||
       resolver.AddConv2D(conv) != kTfLiteOk ||
-      resolver.AddDepthwiseConv2D() != kTfLiteOk ||
+      resolver.AddDepthwiseConv2D(depthwise) != kTfLiteOk ||
       resolver.AddMean() != kTfLiteOk ||
       resolver.AddFullyConnected() != kTfLiteOk ||
       resolver.AddLogistic() != kTfLiteOk) {

@@ -171,7 +171,11 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
 
 inline TFLMRegistration Registration() {
   auto registration = tflite::Register_CONV_2D();
+#ifdef CH582F_DEPTHWISE_NODE1
+  registration.invoke = Eval<false>;
+#else
   registration.invoke = Eval<CH582F_POINTWISE_MODE == 2>;
+#endif
   return registration;
 }
 
