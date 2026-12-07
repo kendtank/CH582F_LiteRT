@@ -89,7 +89,19 @@ ifeq ($(MEAN_NODE7)/$(PROFILE),2/1)
 $(error MEAN_NODE7=2 cannot be used for profiling.)
 endif
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)
+FC_NODES ?= 0
+ifneq ($(FC_NODES),0)
+ifeq ($(filter $(FC_NODES),1 2),)
+$(error FC_NODES must be 0 (reference), 1 (fast), or 2 (compare).)
+endif
+ifneq ($(MEAN_NODE7),1)
+$(error FC_NODES requires MEAN_NODE7=1.)
+endif
+ifeq ($(FC_NODES)/$(PROFILE),2/1)
+$(error FC_NODES=2 cannot be used for profiling.)
+endif
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)$(if $(filter 1,$(FC_NODES)),/fc89)$(if $(filter 2,$(FC_NODES)),/fc89-check)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -161,6 +173,11 @@ endif
 ifneq ($(MEAN_NODE7),0)
 $(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_MEAN_NODE7=$(MEAN_NODE7)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/mean_fast.h
+endif
+
+ifneq ($(FC_NODES),0)
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_FC_NODES=$(FC_NODES)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/fully_connected_fast.h
 endif
 
 .DEFAULT_GOAL := all

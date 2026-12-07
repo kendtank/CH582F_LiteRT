@@ -33,6 +33,10 @@ extern "C" {
 #include "mean_fast.h"
 #endif
 
+#ifdef CH582F_FC_NODES
+#include "fully_connected_fast.h"
+#endif
+
 namespace {
 #ifdef CH582F_MODEL_PROFILE
 OperatorProfiler profiler;
@@ -108,11 +112,16 @@ int main() {
 #else
   const auto mean = tflite::Register_MEAN();
 #endif
+#ifdef CH582F_FC_NODES
+  const auto fully_connected = fully_connected_fast::Registration();
+#else
+  const auto fully_connected = tflite::Register_FULLY_CONNECTED();
+#endif
   if (model->version() != TFLITE_SCHEMA_VERSION ||
       resolver.AddConv2D(conv) != kTfLiteOk ||
       resolver.AddDepthwiseConv2D(depthwise) != kTfLiteOk ||
       resolver.AddMean(mean) != kTfLiteOk ||
-      resolver.AddFullyConnected() != kTfLiteOk ||
+      resolver.AddFullyConnected(fully_connected) != kTfLiteOk ||
       resolver.AddLogistic() != kTfLiteOk) {
     Stop("model setup failed");
   }
@@ -138,7 +147,7 @@ int main() {
     Stop("expected INT8 input and a single INT8 output value");
   }
 
-#if CH582F_POINTWISE_MODE == 2 || CH582F_MEAN_NODE7 == 2
+#if CH582F_POINTWISE_MODE == 2 || CH582F_MEAN_NODE7 == 2 || CH582F_FC_NODES == 2
   for (unsigned pattern = 0; pattern < 4; ++pattern) {
     uint32_t seed = 1234;
     for (size_t i = 0; i < input->bytes; ++i) {
@@ -148,7 +157,14 @@ int main() {
                        : pattern == 2 ? -128 : 127;
       input->data.int8[i] = static_cast<int8_t>(value);
     }
-#if CH582F_MEAN_NODE7 == 2
+#if CH582F_FC_NODES == 2
+    MicroPrintf("fc_check pattern=%u", pattern);
+    fully_connected_fast::checked_nodes = 0;
+    if (interpreter.Invoke() != kTfLiteOk ||
+        fully_connected_fast::checked_nodes != fully_connected_fast::kExpectedChecks) {
+      Stop("fc_check failed");
+    }
+#elif CH582F_MEAN_NODE7 == 2
     MicroPrintf("mean_check pattern=%u", pattern);
     mean_fast::checked = false;
     if (interpreter.Invoke() != kTfLiteOk || !mean_fast::checked) {
@@ -168,7 +184,9 @@ int main() {
     }
 #endif
   }
-#if CH582F_MEAN_NODE7 == 2
+#if CH582F_FC_NODES == 2
+  Stop("fc_check: all patterns passed");
+#elif CH582F_MEAN_NODE7 == 2
   Stop("mean_check: all patterns passed");
 #else
   Stop("conv_check: all patterns passed");

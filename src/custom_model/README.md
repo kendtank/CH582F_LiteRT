@@ -246,3 +246,29 @@ make -j8 "${flags[@]}" MEAN_NODE7=1 PROFILE=1
 | 节点 7（开启 profiler） | 27.121 ms | 1.322 ms | 95.13% |
 
 测速版第 2 至 6 轮耗时为 `589300 / 589448 / 589451 / 589298 / 589450 µs`。节点 7 平均从 1,627,259 tick 降至 79,325 tick，约加速 20.51 倍。关闭 profiler 时，Flash 从 153,196 B 增至 153,788 B，RAM 为 21,648 B，Arena 实际分配为 13,676 B。
+
+### 节点 8、9 的 INT8 `FULLY_CONNECTED` 实验
+
+节点 8 的输入、权重和输出形状为 `[1,48]`、`[24,48]`、`[1,24]`，权重逐通道量化，融合激活为 ReLU6。节点 9 的形状为 `[1,24]`、`[1,24]`、`[1,1]`，权重逐张量量化，无融合激活。两个节点的权重零点均为 0，模型未提供偏置。快路径预先减去输入零点，再按四项展开点积，沿用 TFLM 的量化乘数、移位和激活范围。
+
+```bash
+flags=(EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+       STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 MEAN_NODE7=1)
+make -j8 "${flags[@]}" FC_NODES=2
+make -j8 "${flags[@]}" FC_NODES=1
+make -j8 "${flags[@]}" FC_NODES=1 PROFILE=1
+```
+
+三种固件分别位于 `obj/custom_model/O2/pointwise/node6/stem/depthwise1/all/mean7/fc89-check/`、同级的 `fc89/`，以及 `obj/custom_model/O2/profile/pointwise/node6/stem/depthwise1/all/mean7/fc89/`。对照版四组输入各检查节点 8 的 24 个输出和节点 9 的 1 个输出，共 100 个值。每组的两个节点均应打印 `max_abs_diff=0`，最终显示 `fc_check: all patterns passed`。
+
+测速版与 profiler 版各采集至少六轮，统计第 2 至 6 轮。基准为上一轮节点 7 快路径固件，整轮推理为 589.389 ms，节点 8 为 123,138 tick（2.052 ms），节点 9 为 7,647 tick（0.127 ms）。
+
+四组实机输入共比较 100 个 INT8 输出，最大绝对差为 0。全零输入的最终输出为 `0`，输出量化参数一致。
+
+| 指标 | 参考全连接 | 启用节点 8、9 快路径 | 耗时变化 |
+| --- | ---: | ---: | ---: |
+| 节点 8（开启 profiler） | 2.052 ms | 1.497 ms | −27.07% |
+| 节点 9（开启 profiler） | 0.127 ms | 0.149 ms | +17.10% |
+| 整轮 `Invoke()`（关闭 profiler） | 589.389 ms | 592.916 ms | +0.60% |
+
+测速版第 2 至 6 轮为 `592918 / 592916 / 592915 / 592915 / 592917 µs`。开启 profiler 时，整轮平均从 587.549 ms 增至 588.584 ms，其中节点 0 的平均耗时从 125.046 ms 增至 126.777 ms。此次实验观测到节点 8 局部提速，整轮推理耗时上升。关闭 profiler 时，Flash 从 153,788 B 增至 154,908 B，RAM 均为 21,648 B。
