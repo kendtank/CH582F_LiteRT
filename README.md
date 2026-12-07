@@ -2,7 +2,7 @@
 
 本工程用于学习和验证 LiteRT for Microcontrollers（也称 TensorFlow Lite Micro，简称 TFLM）在沁恒 CH582F 上的移植。
 
-当前阶段：MRS 基础工程，尚未集成 TFLM、模型或推理代码。
+默认固件运行 TFLM Hello World 示例，通过 USB CDC 输出正弦近似结果、误差和推理耗时。编译烧录后打开 USB 串口，四个测试输入均通过时会看到 `hello_world: passed`。
 
 ## 硬件与资源
 
@@ -17,7 +17,7 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `src/` | 应用入口和项目自己的代码 |
+| `src/hello_world/` | Hello World 示例入口和推理逻辑 |
 | `StdPeriphDriver/` | 沁恒 CH58x 外设驱动、头文件及芯片支持库 |
 | `StdPeriphDriver/libISP583.a` | SDK 提供的预编译库，工程链接可能需要，保留并纳入版本管理 |
 | `Startup/` | 芯片复位后的启动和中断向量代码 |
@@ -29,16 +29,6 @@
 | `CH582F_LiteRT.launch` | MRS 运行和调试配置 |
 | `CH582F_LiteRT.wvproj` | MRS 附带的项目文件 |
 
-## 后续建议结构
+平台相关代码位于 `platform/ch582f/`，模型数组位于 `models/`。早期的 C++、日志和自定义 INT8 模型验证代码保存在 `examples/diagnostics/`，默认构建只运行 Hello World 示例。
 
-以下目录在需要时再创建：
-
-```text
-src/                 项目自己的应用和推理接口
-platform/ch582f/     CH582F 平台适配，如日志、计时、系统初始化
-models/              模型字节数组、模型来源及输入输出说明
-third_party/         TFLM 和所需第三方依赖，记录来源和版本
-docs/                移植步骤、测试结果和内存分析
-
-
-/home/kend/Guanxin/work/CH58X/flash_ch582f.sh  /home/kend/Guanxin/work/CH58X/CH583/CH582_USB_ISP.INI  /home/kend/Guanxin/work/CH58X/WorkSpeace/CH582F_LiteRT/obj/CH582F_LiteRT.hex
+构建、烧录和日志查看命令见 [构建烧录日志命令](构建烧录日志命令.md)。

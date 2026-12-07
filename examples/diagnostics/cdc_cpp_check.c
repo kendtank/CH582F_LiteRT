@@ -1,5 +1,5 @@
 #include "CH58x_common.h"
-#include "usb_cdc.h"
+#include "platform/ch582f/usb_cdc.h"
 #include <stdio.h>
 
 extern volatile int cpp_constructor_check;

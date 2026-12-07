@@ -133,7 +133,7 @@ RAM:    25992 / 32 KB   79.32%
 - `rv32imac`、`ilp32`、`gnu99`、`gnu++17`；
 - `Ld/Link.ld`、`StdPeriphDriver/libISP583.a` 和 `-lm`；
 - `--specs=nano.specs`、`--specs=nosys.specs`、`--gc-sections`；
-- 自定义启动文件和 `src/c_runtime_hooks.c`；
+- 自定义启动文件和 `platform/ch582f/c_runtime_hooks.c`；
 - 排除 `model_pipeline/`、TFLM 默认平台实现和 MRS 配置中排除的 CH58x 驱动文件。
 
 `--gc-sections` 会在链接阶段移除通常未被引用的函数和数据，因此普通未使用代码不会进入最终 ELF/HEX。被启动代码、全局构造函数或链接脚本保留的内容仍可能进入固件。
@@ -171,7 +171,7 @@ MRS 的工具链路径包含 `RISC-V Embedded GCC` 空格。项目 Makefile 已�
 
 ### 出现 `_init` 或 `_fini` 未定义
 
-项目中的 `src/c_runtime_hooks.c` 提供了空的 `_init()` 和 `_fini()`。确认这个文件没有被从 Makefile 的源文件列表中排除。
+项目中的 `platform/ch582f/c_runtime_hooks.c` 提供了空的 `_init()` 和 `_fini()`。确认这个文件没有被从 Makefile 的源文件列表中排除。
 
 ### 出现 TFLM 函数重复定义
 

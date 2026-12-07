@@ -29,9 +29,9 @@ LDLIBS := -lISP583 -lm
 EXCLUDED_C := %/CH58x_usbhostClass.c %/CH58x_usbhostBase.c %/CH58x_uart3.c %/CH58x_uart2.c %/CH58x_timer3.c %/CH58x_timer2.c %/CH58x_timer1.c %/CH58x_timer0.c %/CH58x_spi0.c %/CH58x_pwm.c %/CH58x_adc.c
 EXCLUDED_CC := tensorflow/lite/micro/debug_log.cc tensorflow/lite/micro/micro_time.cc tensorflow/lite/micro/system_setup.cc
 
-C_SOURCES := $(filter-out $(EXCLUDED_C) model_pipeline/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.c' -print | sed 's#^./##'))
-CC_SOURCES := $(filter-out model_pipeline/% $(EXCLUDED_CC),$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cc' -print | sed 's#^./##'))
-CPP_SOURCES := $(filter-out model_pipeline/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cpp' -print | sed 's#^./##'))
+C_SOURCES := $(filter-out $(EXCLUDED_C) model_pipeline/% examples/diagnostics/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.c' -print | sed 's#^./##'))
+CC_SOURCES := $(filter-out model_pipeline/% examples/diagnostics/% $(EXCLUDED_CC),$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cc' -print | sed 's#^./##'))
+CPP_SOURCES := $(filter-out model_pipeline/% examples/diagnostics/%,$(shell cd $(PROJECT_ROOT) && find . -type f -name '*.cpp' -print | sed 's#^./##'))
 ASM_SOURCES := $(shell cd $(PROJECT_ROOT) && find . -type f \( -name '*.S' -o -name '*.s' \) -print | sed 's#^./##')
 
 C_OBJECTS := $(patsubst %,$(OBJDIR)/%,$(C_SOURCES:.c=.o))

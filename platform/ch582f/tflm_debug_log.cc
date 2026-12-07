@@ -2,7 +2,7 @@
 #include <cstdio>
 
 extern "C" {
-#include "src/usb_cdc.h"
+#include "usb_cdc.h"
 }
 
 extern "C" void DebugLog(const char* format, va_list args) {
