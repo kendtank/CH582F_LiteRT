@@ -1,11 +1,17 @@
 PROJECT := CH582F_LiteRT
 PROJECT_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 EXAMPLE ?= hello_world
+OPT ?= Os
+ifneq ($(OPT),Os)
+ifneq ($(OPT),O2)
+$(error Unknown OPT '$(OPT)'. Use Os or O2.)
+endif
+endif
 EXAMPLES := hello_world custom_model timing_test
 ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
 $(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
-OBJDIR := $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))
+OBJDIR := $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -26,7 +32,7 @@ endif
 endif
 
 ARCH := -march=rv32imac -mabi=ilp32
-COMMON_FLAGS := $(ARCH) -Os -g -ffunction-sections -fdata-sections -fno-common -fmessage-length=0 -fsigned-char
+COMMON_FLAGS := $(ARCH) -$(OPT) -g -ffunction-sections -fdata-sections -fno-common -fmessage-length=0 -fsigned-char
 CFLAGS := $(COMMON_FLAGS) -std=gnu99 -DDEBUG=1 -I$(PROJECT_ROOT) -I$(PROJECT_ROOT)/third_party/kissfft -I$(PROJECT_ROOT)/StdPeriphDriver/inc -I$(PROJECT_ROOT)/RVMSIS
 CXXFLAGS := $(COMMON_FLAGS) -std=gnu++17 -DTF_LITE_USE_GLOBAL_CMATH_FUNCTIONS -DTF_LITE_USE_GLOBAL_MAX -DTF_LITE_USE_GLOBAL_MIN -I$(PROJECT_ROOT) -I$(PROJECT_ROOT)/third_party/flatbuffers/include -I$(PROJECT_ROOT)/third_party/kissfft -I$(PROJECT_ROOT)/StdPeriphDriver/inc -I$(PROJECT_ROOT)/RVMSIS
 LDFLAGS := $(ARCH) -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -Wl,--print-memory-usage -T $(PROJECT_ROOT)/Ld/Link.ld -Wl,-Map=$(OBJDIR)/$(PROJECT).map -L$(PROJECT_ROOT) -L$(PROJECT_ROOT)/StdPeriphDriver

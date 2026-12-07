@@ -38,3 +38,21 @@ test_model: passed
 `output` 是 INT8 原始输出，`output_scale_u` 是量化比例乘以一百万后取整的值，`output_zp` 是输出零点。`time_us` 是 `Invoke()` 的耗时，单位为微秒。`test_model: passed` 表示本轮推理执行成功。
 
 如需重新导出模型并更新固件里的数组，参见[模型导出流程](../../model_pipeline/README.md)。
+
+## `-Os` 与 `-O2` 对照
+
+使用同一套 MRS RISC-V GCC、同一个模型和全零输入。`OPT` 选择编译优化级别，两份固件分别输出，方便交替烧录。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=Os
+make -j8 EXAMPLE=custom_model OPT=O2
+```
+
+Flash 和 RAM 取自链接器的内存区域统计。推理耗时取串口日志中的 `time_us`。
+
+| 优化级别 | HEX 路径 | Flash (B) | RAM (B) | `Invoke()` 实测 | INT8 输出 |
+| --- | --- | ---: | ---: | --- | --- |
+| `-Os` | `obj/custom_model/CH582F_LiteRT.hex` | 123,668 | 21,400 | 4,964,930 / 4,964,993 µs | 0 |
+| `-O2` | `obj/custom_model/O2/CH582F_LiteRT.hex` | 147,324 | 21,648 | 2,483,307 / 2,483,398 / 2,483,398 / 2,483,396 µs | 0 |
+
+`-Os` 两轮平均耗时 4.965 秒，`-O2` 四轮平均耗时 2.483 秒，耗时减少约 50.0%（约 2.00 倍加速）。`-O2` 增加 23,656 B Flash（19.1%）和 248 B RAM（1.2%）。本次全零输入下，两组 INT8 输出均为 `0`，日志中的输出量化参数一致，所有轮次均通过。
