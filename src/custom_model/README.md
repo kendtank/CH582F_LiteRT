@@ -223,3 +223,26 @@ make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NOD
 | 节点 5（开启 profiler） | 59.267 ms | 13.514 ms | 77.20% |
 
 统计取第 2 至 6 轮。测速版耗时为 `619286 / 619285 / 619285 / 619287 / 619286 µs`。关闭 profiler 时，Flash 增加 1,872 B 至 153,196 B，链接器报告的 RAM 仍为 21,648 B。
+
+### 节点 7 的 INT8 `MEAN` 实验
+
+从模型读取的输入与输出形状分别为 `[1,4,5,48]` 和 `[1,48]`，归约轴为 `[1,2]`，`keep_dims=false`，输入和输出的量化零点均为 `-128`。快路径沿连续通道累加 20 个像素，复用参考实现的累加缓冲区和量化计算。其他配置回退到参考实现。
+
+```bash
+flags=(EXAMPLE=custom_model OPT=O2 POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+       STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1)
+make -j8 "${flags[@]}" MEAN_NODE7=2
+make -j8 "${flags[@]}" MEAN_NODE7=1
+make -j8 "${flags[@]}" MEAN_NODE7=1 PROFILE=1
+```
+
+对照版位于 `obj/custom_model/O2/pointwise/node6/stem/depthwise1/all/mean7-check/`，四组输入应各打印 `mean_check node=7 elements=48 max_abs_diff=0`，最后打印 `mean_check: all patterns passed`。测速版位于 `obj/custom_model/O2/pointwise/node6/stem/depthwise1/all/mean7/`，profiler 版位于 `obj/custom_model/O2/profile/pointwise/node6/stem/depthwise1/all/mean7/`。测速版和 profiler 版各采集至少六轮，统计第 2 至 6 轮，对照整轮基准 619.286 ms 和节点 7 基准 27.121 ms。
+
+四组实机输入共对照 192 个 INT8 输出，各组的 `max_abs_diff` 均为 `0`，串口打印 `mean_check: all patterns passed`。全零输入的最终输出仍为 `0`，输出量化参数一致。
+
+| 指标 | 加入节点 7 快路径前 | 加入后 | 耗时降幅 |
+| --- | ---: | ---: | ---: |
+| 整轮 `Invoke()`（关闭 profiler） | 619.286 ms | 589.389 ms | 4.83% |
+| 节点 7（开启 profiler） | 27.121 ms | 1.322 ms | 95.13% |
+
+测速版第 2 至 6 轮耗时为 `589300 / 589448 / 589451 / 589298 / 589450 µs`。节点 7 平均从 1,627,259 tick 降至 79,325 tick，约加速 20.51 倍。关闭 profiler 时，Flash 从 153,196 B 增至 153,788 B，RAM 为 21,648 B，Arena 实际分配为 13,676 B。

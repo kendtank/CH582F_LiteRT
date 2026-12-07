@@ -77,7 +77,19 @@ DEPTHWISE_FLAGS += -DCH582F_DEPTHWISE_ALL
 else ifneq ($(DEPTHWISE_ALL),0)
 $(error DEPTHWISE_ALL must be 0 or 1.)
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)
+MEAN_NODE7 ?= 0
+ifneq ($(MEAN_NODE7),0)
+ifeq ($(filter $(MEAN_NODE7),1 2),)
+$(error MEAN_NODE7 must be 0 (reference), 1 (fast), or 2 (compare).)
+endif
+ifneq ($(POINTWISE)/$(DEPTHWISE_ALL),1/1)
+$(error MEAN_NODE7 requires POINTWISE=1 DEPTHWISE_ALL=1.)
+endif
+ifeq ($(MEAN_NODE7)/$(PROFILE),2/1)
+$(error MEAN_NODE7=2 cannot be used for profiling.)
+endif
+endif
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -144,6 +156,11 @@ $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/pointwise_co
 ifeq ($(DEPTHWISE_NODE1),1)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/depthwise_fast.h
 endif
+endif
+
+ifneq ($(MEAN_NODE7),0)
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_MEAN_NODE7=$(MEAN_NODE7)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/mean_fast.h
 endif
 
 .DEFAULT_GOAL := all

@@ -29,6 +29,10 @@ extern "C" {
 #include "depthwise_fast.h"
 #endif
 
+#ifdef CH582F_MEAN_NODE7
+#include "mean_fast.h"
+#endif
+
 namespace {
 #ifdef CH582F_MODEL_PROFILE
 OperatorProfiler profiler;
@@ -99,10 +103,15 @@ int main() {
 #else
   const auto depthwise = tflite::Register_DEPTHWISE_CONV_2D();
 #endif
+#ifdef CH582F_MEAN_NODE7
+  const auto mean = mean_fast::Registration();
+#else
+  const auto mean = tflite::Register_MEAN();
+#endif
   if (model->version() != TFLITE_SCHEMA_VERSION ||
       resolver.AddConv2D(conv) != kTfLiteOk ||
       resolver.AddDepthwiseConv2D(depthwise) != kTfLiteOk ||
-      resolver.AddMean() != kTfLiteOk ||
+      resolver.AddMean(mean) != kTfLiteOk ||
       resolver.AddFullyConnected() != kTfLiteOk ||
       resolver.AddLogistic() != kTfLiteOk) {
     Stop("model setup failed");
@@ -129,7 +138,7 @@ int main() {
     Stop("expected INT8 input and a single INT8 output value");
   }
 
-#if CH582F_POINTWISE_MODE == 2
+#if CH582F_POINTWISE_MODE == 2 || CH582F_MEAN_NODE7 == 2
   for (unsigned pattern = 0; pattern < 4; ++pattern) {
     uint32_t seed = 1234;
     for (size_t i = 0; i < input->bytes; ++i) {
@@ -139,6 +148,13 @@ int main() {
                        : pattern == 2 ? -128 : 127;
       input->data.int8[i] = static_cast<int8_t>(value);
     }
+#if CH582F_MEAN_NODE7 == 2
+    MicroPrintf("mean_check pattern=%u", pattern);
+    mean_fast::checked = false;
+    if (interpreter.Invoke() != kTfLiteOk || !mean_fast::checked) {
+      Stop("mean_check failed");
+    }
+#else
     MicroPrintf("conv_check pattern=%u", pattern);
 #ifdef CH582F_DEPTHWISE_NODE1
     depthwise_fast::checked_nodes = 0;
@@ -150,8 +166,13 @@ int main() {
 #endif
       Stop("conv_check failed");
     }
+#endif
   }
+#if CH582F_MEAN_NODE7 == 2
+  Stop("mean_check: all patterns passed");
+#else
   Stop("conv_check: all patterns passed");
+#endif
 #endif
 
   while (true) {
