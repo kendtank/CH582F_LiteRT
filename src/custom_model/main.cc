@@ -37,6 +37,10 @@ extern "C" {
 #include "fully_connected_fast.h"
 #endif
 
+#ifdef CH582F_AB_VARIANT
+#include "ab/benchmark.h"
+#endif
+
 namespace {
 #ifdef CH582F_MODEL_PROFILE
 OperatorProfiler profiler;
@@ -53,6 +57,7 @@ alignas(16) uint8_t arena[kArenaSize];
   }
 }
 
+#ifndef CH582F_AB_VARIANT
 void RunInference(tflite::RecordingMicroInterpreter& interpreter,
                   TfLiteTensor& input, const TfLiteTensor& output) {
   // The INT8 zero point represents a real-valued zero.
@@ -84,6 +89,7 @@ void RunInference(tflite::RecordingMicroInterpreter& interpreter,
   profiler.Log(++run, elapsed, subgraph->operators()->size());
 #endif
 }
+#endif
 }  // namespace
 
 int main() {
@@ -126,10 +132,18 @@ int main() {
     Stop("model setup failed");
   }
 
-  static tflite::RecordingMicroInterpreter interpreter(
+#if CH582F_AB_TRACE
+  static ab::TensorTrace trace;
+  using Interpreter = ab::TraceInterpreter;
+#else
+  using Interpreter = tflite::RecordingMicroInterpreter;
+#endif
+  static Interpreter interpreter(
       model, resolver, arena, kArenaSize, nullptr,
 #ifdef CH582F_MODEL_PROFILE
       &profiler
+#elif CH582F_AB_TRACE
+      &trace
 #else
       nullptr
 #endif
@@ -137,7 +151,9 @@ int main() {
   if (interpreter.AllocateTensors() != kTfLiteOk) {
     Stop("tensor allocation failed");
   }
+#ifndef CH582F_AB_VARIANT
   interpreter.GetMicroAllocator().PrintAllocations();
+#endif
 
   TfLiteTensor* input = interpreter.input(0);
   const TfLiteTensor* output = interpreter.output(0);
@@ -193,10 +209,23 @@ int main() {
 #endif
 #endif
 
+#ifdef CH582F_AB_VARIANT
+  while (true) {
+    mDelaymS(5000);
+    if (!CDC_IsReady()) continue;
+    interpreter.GetMicroAllocator().PrintAllocations();
+#if CH582F_AB_TRACE
+    ab::Run(interpreter, *input, *output, model, trace);
+#else
+    ab::Run(interpreter, *input, *output);
+#endif
+  }
+#else
   while (true) {
     if (CDC_IsReady()) {
       RunInference(interpreter, *input, *output);
     }
     mDelaymS(1000);
   }
+#endif
 }

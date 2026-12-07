@@ -11,6 +11,42 @@ EXAMPLES := hello_world custom_model timing_test
 ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
 $(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
+AB ?=
+AB_TRACE ?= 0
+ifneq ($(AB),)
+ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
+$(error AB requires EXAMPLE=custom_model OPT=O2.)
+endif
+ifeq ($(AB),optimized)
+override POINTWISE := 1
+override POINTWISE_NODE4 := 1
+override POINTWISE_NODE6 := 1
+override STEM_CONV := 1
+override DEPTHWISE_NODE1 := 1
+override DEPTHWISE_ALL := 1
+override MEAN_NODE7 := 1
+else ifeq ($(AB),reference)
+override POINTWISE := 0
+override POINTWISE_NODE4 := 0
+override POINTWISE_NODE6 := 0
+override STEM_CONV := 0
+override DEPTHWISE_NODE1 := 0
+override DEPTHWISE_ALL := 0
+override MEAN_NODE7 := 0
+else
+$(error AB must be reference or optimized.)
+endif
+override FC_NODES := 0
+override PROFILE := 0
+endif
+ifneq ($(AB_TRACE),0)
+ifneq ($(AB_TRACE),1)
+$(error AB_TRACE must be 0 or 1.)
+endif
+ifeq ($(AB),)
+$(error AB_TRACE requires AB=reference or AB=optimized.)
+endif
+endif
 PROFILE ?= 0
 ifeq ($(PROFILE),1)
 ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
@@ -102,6 +138,9 @@ $(error FC_NODES=2 cannot be used for profiling.)
 endif
 endif
 OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)$(if $(filter 1,$(FC_NODES)),/fc89)$(if $(filter 2,$(FC_NODES)),/fc89-check)
+ifneq ($(AB),)
+OBJDIR := $(PROJECT_ROOT)/obj/custom_model/O2/ab/$(AB)$(if $(filter 1,$(AB_TRACE)),-trace)
+endif
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
@@ -178,6 +217,16 @@ endif
 ifneq ($(FC_NODES),0)
 $(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_FC_NODES=$(FC_NODES)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/fully_connected_fast.h
+endif
+
+ifneq ($(AB),)
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
+$(error AB requires GCC 8.2.0.)
+endif
+endif
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_AB_VARIANT=\"$(AB)\" -DCH582F_AB_TRACE=$(AB_TRACE)
+$(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/ab/benchmark.h
 endif
 
 .DEFAULT_GOAL := all
