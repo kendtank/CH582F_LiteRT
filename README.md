@@ -29,6 +29,6 @@
 | `CH582F_LiteRT.launch` | MRS 运行和调试配置 |
 | `CH582F_LiteRT.wvproj` | MRS 附带的项目文件 |
 
-平台相关代码位于 `platform/ch582f/`，模型数组位于 `models/`。早期的 C++、日志和自定义 INT8 模型验证代码保存在 `examples/diagnostics/`，默认构建只运行 Hello World 示例。
+平台相关代码位于 `platform/ch582f/`，模型数组位于 `models/`。早期的 C++ 和日志检查保存在 `examples/diagnostics/`。自定义 INT8 模型有独立的固件入口，构建和烧录步骤见[自定义模型示例](src/custom_model/README.md)。
 
 构建、烧录和日志查看命令见 [构建烧录日志命令](构建烧录日志命令.md)。

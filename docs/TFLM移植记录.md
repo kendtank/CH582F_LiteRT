@@ -232,7 +232,7 @@ hello_world: passed
 `y_milli` 和 `error_milli` 是相应浮点值的千倍整数表示。代码用 `sinf(x)` 与模型输出比较，四个测试点的误差均小于 0.05。
 904 字节是启用记录器时报告的分配量，包含记录器相关开销；4096 字节是静态预留量，不等于运行时实际分配量。
 
-> 当前默认固件从 `src/hello_world/main.cc` 启动，每轮执行四个测试输入。自定义 INT8 模型的验证代码保存在 `examples/diagnostics/`。
+> 当前默认固件从 `src/hello_world/main.cc` 启动，每轮执行四个测试输入。自定义 INT8 模型已整理为 `src/custom_model/` 中的独立示例。
 
 ## 8. 自定义 INT8 模型验证
 
@@ -246,7 +246,7 @@ hello_world: passed
 
 ### 8.2 板上测试
 
-将 INT8 数组复制到 `models/test_model/`，在 `src/test_model_check.cc` 注册 `CONV_2D`、`DEPTHWISE_CONV_2D`、`MEAN`、`FULLY_CONNECTED` 和 `LOGISTIC`。
+将 INT8 数组复制到 `models/test_model/`。现由 `src/custom_model/main.cc` 注册 `CONV_2D`、`DEPTHWISE_CONV_2D`、`MEAN`、`FULLY_CONNECTED` 和 `LOGISTIC`。
 
 测试用输入零点填充 53×40 个 INT8 元素，使用 `RecordingMicroInterpreter` 分配张量并执行 `Invoke()`。实测摘录：
 

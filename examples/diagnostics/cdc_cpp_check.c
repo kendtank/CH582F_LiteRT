@@ -6,7 +6,6 @@ extern volatile int cpp_constructor_check;
 extern long cpp_language_version(void);
 extern void tflm_log_check_init(void);
 extern void tflm_log_check_print(void);
-extern void test_model_check_run(void);
 
 void cdc_cpp_check_run(void)
 {
@@ -22,7 +21,6 @@ void cdc_cpp_check_run(void)
             if (len > 0 && len < (int)sizeof(message)) {
                 CDC_Send((const uint8_t *)message, (uint16_t)len);
                 tflm_log_check_print();
-                test_model_check_run();
             }
         }
         mDelaymS(1000);
