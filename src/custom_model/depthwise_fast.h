@@ -6,13 +6,18 @@
 
 namespace depthwise_fast {
 
-template <bool Compare>
-TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+inline unsigned checked_nodes = 0;
+#ifdef CH582F_DEPTHWISE_ALL
+inline constexpr unsigned kExpectedChecks = (1u << 3) | (1u << 5);
+#else
+inline constexpr unsigned kExpectedChecks = 1u << 1;
+#endif
+
+template <bool Compare, int Node, int kHeight, int kWidth, int kChannels,
+          int kStrideWidth>
+TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
   using namespace tflite::micro;
   const auto reference = Register_DEPTHWISE_CONV_2D().invoke;
-  if (!pointwise::Matches(*node, 18, 14, 16, 19)) {
-    return reference(context, node);
-  }
   const auto* input = GetEvalInput(context, node, 0);
   const auto* weights = GetEvalInput(context, node, 1);
   const auto* bias = GetEvalInput(context, node, 2);
@@ -20,25 +25,26 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   const auto& data = *static_cast<const OpDataConv*>(node->user_data);
   const auto params = DepthwiseConvParamsQuantized(
       *static_cast<const TfLiteDepthwiseConvParams*>(node->builtin_data), data);
-  constexpr int kHeight = 27;
-  constexpr int kWidth = 20;
-  constexpr int kChannels = 12;
-  constexpr int kOutputHeight = 14;
+  constexpr int kOutputHeight = (kHeight + 1) / 2;
+  constexpr int kOutputWidth = (kWidth + kStrideWidth - 1) / kStrideWidth;
+  constexpr int kPadTop = ((kOutputHeight - 1) * 2 + 3 - kHeight) / 2;
+  constexpr int kPadLeft = ((kOutputWidth - 1) * kStrideWidth + 3 - kWidth) / 2;
   constexpr int32_t input_dims[] = {1, kHeight, kWidth, kChannels};
   constexpr int32_t weight_dims[] = {1, 3, 3, kChannels};
-  constexpr int32_t output_dims[] = {1, kOutputHeight, kWidth, kChannels};
+  constexpr int32_t output_dims[] = {1, kOutputHeight, kOutputWidth, kChannels};
   if (input->type != kTfLiteInt8 || weights->type != kTfLiteInt8 ||
       bias->type != kTfLiteInt32 || output->type != kTfLiteInt8 ||
       !(GetTensorShape(input) == RuntimeShape(4, input_dims)) ||
       !(GetTensorShape(weights) == RuntimeShape(4, weight_dims)) ||
       GetTensorShape(bias).FlatSize() != kChannels ||
       !(GetTensorShape(output) == RuntimeShape(4, output_dims)) ||
-      params.stride_height != 2 || params.stride_width != 1 ||
+      params.stride_height != 2 || params.stride_width != kStrideWidth ||
       params.dilation_height_factor != 1 || params.dilation_width_factor != 1 ||
-      params.padding_values.height != 1 || params.padding_values.width != 1 ||
+      params.padding_values.height != kPadTop ||
+      params.padding_values.width != kPadLeft ||
       params.depth_multiplier != 1 || params.weights_offset != 0) {
     if constexpr (Compare) {
-      MicroPrintf("conv_check: node 1 did not meet fast path conditions");
+      MicroPrintf("conv_check: node %d did not meet fast path conditions", Node);
       return kTfLiteError;
     }
     return reference(context, node);
@@ -54,11 +60,11 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   auto* output_data = GetTensorData<int8_t>(output);
   int max_abs_diff = 0;
   for (int y = 0; y < kOutputHeight; ++y) {
-    const int origin_y = 2 * y - 1;
+    const int origin_y = 2 * y - kPadTop;
     const int first_y = std::max(0, -origin_y);
     const int end_y = std::min(3, kHeight - origin_y);
-    for (int x = 0; x < kWidth; ++x) {
-      const int origin_x = x - 1;
+    for (int x = 0; x < kOutputWidth; ++x) {
+      const int origin_x = x * kStrideWidth - kPadLeft;
       const int first_x = std::max(0, -origin_x);
       const int end_x = std::min(3, kWidth - origin_x);
       int32_t sums[kChannels] = {};
@@ -81,7 +87,7 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
         acc += params.output_offset;
         acc = std::max(acc, params.quantized_activation_min);
         acc = std::min(acc, params.quantized_activation_max);
-        const int index = (y * kWidth + x) * kChannels + channel;
+        const int index = (y * kOutputWidth + x) * kChannels + channel;
         if constexpr (Compare) {
           const int diff = acc - output_data[index];
           max_abs_diff = std::max(max_abs_diff, diff < 0 ? -diff : diff);
@@ -92,12 +98,31 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
     }
   }
   if constexpr (Compare) {
-    MicroPrintf("conv_check node=1 elements=%d max_abs_diff=%d",
-                kOutputHeight * kWidth * kChannels, max_abs_diff);
+    MicroPrintf("conv_check node=%d elements=%d max_abs_diff=%d", Node,
+                kOutputHeight * kOutputWidth * kChannels, max_abs_diff);
     if (max_abs_diff != 0) return kTfLiteError;
-    pointwise::checked = true;
+    checked_nodes |= 1u << Node;
   }
   return kTfLiteOk;
+}
+
+template <bool Compare>
+TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+#ifdef CH582F_DEPTHWISE_ALL
+  if (pointwise::Matches(*node, 20, 10, 12, 21)) {
+    return EvalNode<Compare, 3, 14, 20, 24, 2>(context, node);
+  }
+  if (pointwise::Matches(*node, 22, 6, 8, 23)) {
+    return EvalNode<Compare, 5, 7, 10, 32, 2>(context, node);
+  }
+  constexpr bool kCompareNode1 = false;
+#else
+  constexpr bool kCompareNode1 = Compare;
+#endif
+  if (pointwise::Matches(*node, 18, 14, 16, 19)) {
+    return EvalNode<kCompareNode1, 1, 27, 20, 12, 1>(context, node);
+  }
+  return tflite::Register_DEPTHWISE_CONV_2D().invoke(context, node);
 }
 
 inline TFLMRegistration Registration() {

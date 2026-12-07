@@ -140,8 +140,14 @@ int main() {
       input->data.int8[i] = static_cast<int8_t>(value);
     }
     MicroPrintf("conv_check pattern=%u", pattern);
+#ifdef CH582F_DEPTHWISE_NODE1
+    depthwise_fast::checked_nodes = 0;
+    if (interpreter.Invoke() != kTfLiteOk ||
+        depthwise_fast::checked_nodes != depthwise_fast::kExpectedChecks) {
+#else
     pointwise::checked = false;
     if (interpreter.Invoke() != kTfLiteOk || !pointwise::checked) {
+#endif
       Stop("conv_check failed");
     }
   }
