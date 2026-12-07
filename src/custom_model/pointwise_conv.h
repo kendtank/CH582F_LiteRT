@@ -17,8 +17,35 @@ inline bool Matches(const TfLiteNode& node, int input, int weights, int bias,
          node.inputs->data[2] == bias && node.outputs->data[0] == output;
 }
 
+// NHWC input with one channel. The interior needs no bounds checks.
+inline int32_t StemDot(const int8_t* input, const int8_t* weights, int y,
+                       int x, int32_t offset) {
+  constexpr int kHeight = 53;
+  constexpr int kWidth = 40;
+  int32_t sum = 0;
+  if (y >= 0 && y + 2 < kHeight && x >= 0 && x + 2 < kWidth) {
+    const auto* row = input + y * kWidth + x;
+    for (int ky = 0; ky < 3; ++ky) {
+      const auto* input_row = row + ky * kWidth;
+      sum += weights[3 * ky] * (input_row[0] + offset);
+      sum += weights[3 * ky + 1] * (input_row[1] + offset);
+      sum += weights[3 * ky + 2] * (input_row[2] + offset);
+    }
+  } else {
+    for (int ky = 0; ky < 3; ++ky) {
+      if (y + ky < 0 || y + ky >= kHeight) continue;
+      for (int kx = 0; kx < 3; ++kx) {
+        if (x + kx < 0 || x + kx >= kWidth) continue;
+        sum += weights[3 * ky + kx] *
+               (input[(y + ky) * kWidth + x + kx] + offset);
+      }
+    }
+  }
+  return sum;
+}
+
 template <int Node, int kInputDepth, int kOutputDepth, bool Compare>
-TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
+TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
   using namespace tflite::micro;
   const auto reference = Register_CONV_2D().invoke;
 
@@ -32,17 +59,25 @@ TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
   const auto in = GetTensorShape(input);
   const auto filter = GetTensorShape(weights);
   const auto out = GetTensorShape(output);
+  constexpr bool kStem = Node == 0;
+  constexpr int kWindow = kStem ? 3 : 1;
+  constexpr int kStride = kStem ? 2 : 1;
+  const bool valid_ranks = in.DimensionsCount() == 4 &&
+                           filter.DimensionsCount() == 4 &&
+                           out.DimensionsCount() == 4;
   if (input->type != kTfLiteInt8 || weights->type != kTfLiteInt8 ||
       bias->type != kTfLiteInt32 || output->type != kTfLiteInt8 ||
-      in.DimensionsCount() != 4 || filter.DimensionsCount() != 4 ||
-      out.DimensionsCount() != 4 || GetTensorShape(bias).FlatSize() != kOutputDepth ||
+      !valid_ranks || GetTensorShape(bias).FlatSize() != kOutputDepth ||
       in.Dims(3) != kInputDepth || out.Dims(3) != kOutputDepth ||
-      filter.Dims(0) != kOutputDepth || filter.Dims(1) != 1 ||
-      filter.Dims(2) != 1 || filter.Dims(3) != kInputDepth ||
-      in.Dims(0) != out.Dims(0) || in.Dims(1) != out.Dims(1) ||
-      in.Dims(2) != out.Dims(2) || params.stride_height != 1 ||
-      params.stride_width != 1 || params.dilation_height_factor != 1 ||
-      params.dilation_width_factor != 1 || params.padding_values.height != 0 ||
+      filter.Dims(0) != kOutputDepth || filter.Dims(1) != kWindow ||
+      filter.Dims(2) != kWindow || filter.Dims(3) != kInputDepth ||
+      in.Dims(0) != out.Dims(0) ||
+      (kStem ? (in.Dims(0) != 1 || in.Dims(1) != 53 || in.Dims(2) != 40 ||
+                out.Dims(1) != 27 || out.Dims(2) != 20)
+             : (in.Dims(1) != out.Dims(1) || in.Dims(2) != out.Dims(2))) ||
+      params.stride_height != kStride || params.stride_width != kStride ||
+      params.dilation_height_factor != 1 || params.dilation_width_factor != 1 ||
+      params.padding_values.height != (kStem ? 1 : 0) ||
       params.padding_values.width != 0 || params.weights_offset != 0) {
     if constexpr (Compare) {
       MicroPrintf("conv_check: node %d did not meet fast path conditions",
@@ -61,15 +96,21 @@ TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
   const auto* weight_data = GetTensorData<int8_t>(weights);
   const auto* bias_data = GetTensorData<int32_t>(bias);
   auto* output_data = GetTensorData<int8_t>(output);
-  const int pixels = in.Dims(0) * in.Dims(1) * in.Dims(2);
+  const int pixels = out.Dims(0) * out.Dims(1) * out.Dims(2);
   int max_abs_diff = 0;
   for (int pixel = 0; pixel < pixels; ++pixel) {
-    const auto* input_pixel = input_data + pixel * kInputDepth;
     for (int channel = 0; channel < kOutputDepth; ++channel) {
-      const auto* weight_row = weight_data + channel * kInputDepth;
       int32_t acc = 0;
-      for (int i = 0; i < kInputDepth; ++i) {
-        acc += weight_row[i] * (input_pixel[i] + params.input_offset);
+      if constexpr (kStem) {
+        acc = StemDot(input_data, weight_data + channel * 9,
+                      2 * (pixel / 20) - 1, 2 * (pixel % 20),
+                      params.input_offset);
+      } else {
+        const auto* input_pixel = input_data + pixel * kInputDepth;
+        const auto* weight_row = weight_data + channel * kInputDepth;
+        for (int i = 0; i < kInputDepth; ++i) {
+          acc += weight_row[i] * (input_pixel[i] + params.input_offset);
+        }
       }
       acc += bias_data[channel];
       acc = tflite::MultiplyByQuantizedMultiplier(
@@ -98,9 +139,17 @@ TfLiteStatus EvalPointwise(TfLiteContext* context, TfLiteNode* node) {
 
 template <bool Compare>
 TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+#ifdef CH582F_STEM_CONV
+  if (Matches(*node, 0, 17, 15, 18)) {
+    return EvalConv<0, 1, 12, Compare>(context, node);
+  }
+  constexpr bool kCompareNode6 = false;
+#elif defined(CH582F_POINTWISE_NODE6)
+  constexpr bool kCompareNode6 = Compare;
+#endif
 #ifdef CH582F_POINTWISE_NODE6
   if (Matches(*node, 23, 5, 4, 24)) {
-    return EvalPointwise<6, 32, 48, Compare>(context, node);
+    return EvalConv<6, 32, 48, kCompareNode6>(context, node);
   }
   constexpr bool kCompareNode4 = false;
 #elif defined(CH582F_POINTWISE_NODE4)
@@ -108,14 +157,14 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
 #endif
 #ifdef CH582F_POINTWISE_NODE4
   if (Matches(*node, 21, 9, 7, 22)) {
-    return EvalPointwise<4, 24, 32, kCompareNode4>(context, node);
+    return EvalConv<4, 24, 32, kCompareNode4>(context, node);
   }
   constexpr bool kCompareNode2 = false;
 #else
   constexpr bool kCompareNode2 = Compare;
 #endif
   if (Matches(*node, 19, 13, 11, 20)) {
-    return EvalPointwise<2, 12, 24, kCompareNode2>(context, node);
+    return EvalConv<2, 12, 24, kCompareNode2>(context, node);
   }
   return tflite::Register_CONV_2D().invoke(context, node);
 }
