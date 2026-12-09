@@ -7,7 +7,7 @@ ifneq ($(OPT),O2)
 $(error Unknown OPT '$(OPT)'. Use Os or O2.)
 endif
 endif
-EXAMPLES := hello_world custom_model timing_test
+EXAMPLES := hello_world custom_model custom_model_validation timing_test
 ifeq ($(filter $(EXAMPLE),$(EXAMPLES)),)
 $(error Unknown EXAMPLE '$(EXAMPLE)'. Use one of: $(EXAMPLES).)
 endif
@@ -59,6 +59,35 @@ endif
 override FC_NODES := 0
 override PROFILE := 0
 endif
+
+VALIDATION_SIZE ?= dual
+ifeq ($(EXAMPLE),custom_model_validation)
+ifneq ($(AB),)
+$(error AB is not used by custom_model_validation.)
+endif
+ifneq ($(OPT),O2)
+$(error custom_model_validation requires OPT=O2.)
+endif
+ifeq ($(filter $(VALIDATION_SIZE),dual baseline optimized),)
+$(error VALIDATION_SIZE must be dual, baseline, or optimized.)
+endif
+override POINTWISE := 1
+override POINTWISE_NODE4 := 1
+override POINTWISE_NODE6 := 1
+override STEM_CONV := 1
+override DEPTHWISE_NODE1 := 1
+override DEPTHWISE_ALL := 1
+override CONV_C2 := 1
+override POINTWISE_UNROLL4 := 1
+override CONV_ZERO_POINT := 0
+override DEPTHWISE_SPATIAL_PAIR := 1
+override MEAN_NODE7 := 1
+ifeq ($(VALIDATION_SIZE),baseline)
+VALIDATION_SIZE_FLAGS := -DCH582F_VALIDATION_SIZE_BASELINE
+else ifeq ($(VALIDATION_SIZE),optimized)
+VALIDATION_SIZE_FLAGS := -DCH582F_VALIDATION_SIZE_OPTIMIZED
+endif
+endif
 ifneq ($(AB_TRACE),0)
 ifneq ($(AB_TRACE),1)
 $(error AB_TRACE must be 0 or 1.)
@@ -81,8 +110,8 @@ ifneq ($(POINTWISE),0)
 ifeq ($(filter $(POINTWISE),1 2),)
 $(error POINTWISE must be 0 (reference), 1 (fast), or 2 (compare).)
 endif
-ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
-$(error POINTWISE requires EXAMPLE=custom_model OPT=O2.)
+ifneq ($(filter $(EXAMPLE)/$(OPT),custom_model/O2 custom_model_validation/O2),$(EXAMPLE)/$(OPT))
+$(error POINTWISE requires EXAMPLE=custom_model or custom_model_validation with OPT=O2.)
 endif
 ifeq ($(POINTWISE)/$(PROFILE),2/1)
 $(error POINTWISE=2 cannot be used for profiling.)
@@ -211,7 +240,16 @@ OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPL
 ifneq ($(AB),)
 OBJDIR := $(PROJECT_ROOT)/obj/custom_model/O2/ab/$(AB)$(if $(filter 1,$(AB_TRACE)),-trace)
 endif
+ifeq ($(EXAMPLE),custom_model_validation)
+OBJDIR := $(PROJECT_ROOT)/obj/custom_model_validation/O2/$(VALIDATION_SIZE)
+endif
 OTHER_EXAMPLES := $(addprefix src/,$(addsuffix /%,$(filter-out $(EXAMPLE),$(EXAMPLES))))
+ifeq ($(EXAMPLE),custom_model)
+OTHER_EXAMPLES += src/custom_model/validation/%
+else ifeq ($(EXAMPLE),custom_model_validation)
+OTHER_EXAMPLES := $(filter-out src/custom_model/%,$(OTHER_EXAMPLES))
+OTHER_EXAMPLES += src/custom_model/main.cc
+endif
 
 MRS_TOOLCHAIN ?= /usr/share/MRS3/MRS-linux-x64/resources/app/resources/linux/components/WCH/Toolchain/RISC-V Embedded GCC
 TOOLCHAIN ?= $(MRS_TOOLCHAIN)
@@ -297,6 +335,11 @@ endif
 endif
 $(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_AB_VARIANT=\"$(AB)\" -DCH582F_AB_TRACE=$(AB_TRACE)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/ab/benchmark.h
+endif
+
+ifeq ($(EXAMPLE),custom_model_validation)
+$(OBJDIR)/src/custom_model/validation/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=1 $(NODE4_FLAGS) $(NODE6_FLAGS) $(STEM_FLAGS) $(DEPTHWISE_FLAGS) $(CONV_C2_FLAGS) $(POINTWISE_UNROLL4_FLAGS) $(CONV_D_FLAGS) -DCH582F_MEAN_NODE7=1 $(VALIDATION_SIZE_FLAGS)
+$(OBJDIR)/src/custom_model/validation/main.o: $(PROJECT_ROOT)/src/custom_model/validation/operators.h $(PROJECT_ROOT)/src/custom_model/pointwise_conv.h $(PROJECT_ROOT)/src/custom_model/depthwise_fast.h $(PROJECT_ROOT)/src/custom_model/mean_fast.h
 endif
 
 .DEFAULT_GOAL := all
