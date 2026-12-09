@@ -108,13 +108,28 @@ def print_report(profiles, runs):
 
     for (before, old, _), (after, new, _) in zip(profiles, profiles[1:]):
         print(f'{before} → {after}: Invoke {new - old:+,.3f} ms ({new / old - 1:+.2%})，速度 {old / new:.3f}×')
-    widths = [max(10, len(label)) for label, _, _ in profiles]
-    print(f'{"Node":>4}  {"Operator":<20} ' + ' '.join(
-        f'{label:>{width}}' for (label, _, _), width in zip(profiles, widths)))
+    labels = [label for label, _, _ in profiles]
+    pairs = [f'{before}/{after}' for before, after in zip(labels, labels[1:])]
+    widths = [max(10, len(label)) for label in labels + pairs]
+    headers = ' '.join(f'{label:>{width}}' for label, width in zip(labels + pairs, widths))
+    print('按算子汇总：左侧为毫秒，右侧为前版耗时 / 后版耗时')
+    print(f'{"":>4}  {"Operator":<20} {headers}')
+
+    def format_values(times):
+        ratios = [f'{old / new:.3f}x' if new else 'n/a'
+                  for old, new in zip(times, times[1:])]
+        fields = [f'{time:.3f}' for time in times] + ratios
+        return ' '.join(f'{field:>{width}}' for field, width in zip(fields, widths))
+
+    for op in dict.fromkeys(OPS):
+        times = [sum(elapsed for _, name, elapsed in rows if name == op)
+                 for _, _, rows in profiles]
+        print(f'{"":>4}  {op:<20} {format_values(times)}')
+    print('逐节点：左侧为毫秒，右侧为前版耗时 / 后版耗时')
+    print(f'{"Node":>4}  {"Operator":<20} {headers}')
     lookup = [{node: elapsed for node, _, elapsed in rows} for _, _, rows in profiles]
     for node, op, _ in profiles[-1][2]:
-        values = ' '.join(f'{column[node]:>{width}.3f}' for column, width in zip(lookup, widths))
-        print(f'{node:4d}  {op:<20} {values}')
+        print(f'{node:4d}  {op:<20} {format_values([column[node] for column in lookup])}')
 
 
 def main():

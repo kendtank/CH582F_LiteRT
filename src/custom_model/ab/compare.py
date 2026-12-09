@@ -7,6 +7,7 @@ from statistics import median
 
 SAMPLES = 17
 NODES = 11
+VARIANTS = ("reference", "optimized", "node2-pair", "conv-c2")
 
 
 def load(path, variant, trace):
@@ -53,9 +54,9 @@ def load(path, variant, trace):
     return samples, nodes
 
 
-def compare(reference, optimized, trace):
-    a, a_nodes = load(reference, "reference", trace)
-    b, b_nodes = load(optimized, "optimized", trace)
+def compare(reference, optimized, trace, baseline="reference", candidate="optimized"):
+    a, a_nodes = load(reference, baseline, trace)
+    b, b_nodes = load(optimized, candidate, trace)
     max_diff = 0
     mismatches = 0
     for sample in range(SAMPLES):
@@ -76,7 +77,7 @@ def compare(reference, optimized, trace):
             print(f"样本 {sample} 节点 {node}: 校验值不同")
         return bool(mismatches or different)
     timings = []
-    for name, records in (("参考版", a), ("优化版", b)):
+    for name, records in ((baseline, a), (candidate, b)):
         times = [records[sample][-1] / 1000 for sample in range(1, 6)]
         timings.append(median(times))
         print(f"{name}全零输入: 中位数 {timings[-1]:.3f} ms，"
@@ -91,9 +92,11 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument("optimized", type=Path)
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--baseline", choices=VARIANTS, default="reference")
+    parser.add_argument("--candidate", choices=VARIANTS, default="optimized")
     args = parser.parse_args()
     try:
-        return int(compare(args.reference, args.optimized, args.trace))
+        return int(compare(args.reference, args.optimized, args.trace, args.baseline, args.candidate))
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")
 

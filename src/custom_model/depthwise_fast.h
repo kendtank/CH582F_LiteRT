@@ -7,7 +7,9 @@
 namespace depthwise_fast {
 
 inline unsigned checked_nodes = 0;
-#ifdef CH582F_DEPTHWISE_ALL
+#if defined(CH582F_CONV_C2)
+inline constexpr unsigned kExpectedChecks = (1u << 1) | (1u << 3) | (1u << 5);
+#elif defined(CH582F_DEPTHWISE_ALL)
 inline constexpr unsigned kExpectedChecks = (1u << 3) | (1u << 5);
 #else
 inline constexpr unsigned kExpectedChecks = 1u << 1;
@@ -47,7 +49,12 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
       MicroPrintf("conv_check: node %d did not meet fast path conditions", Node);
       return kTfLiteError;
     }
+#ifdef CH582F_CONV_C2
+    MicroPrintf("conv_c2: node %d did not meet fast path conditions", Node);
+    return kTfLiteError;
+#else
     return reference(context, node);
+#endif
   }
   if constexpr (Compare) {
     const auto status = reference(context, node);
@@ -59,6 +66,18 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
   const auto* bias_data = GetTensorData<int32_t>(bias);
   auto* output_data = GetTensorData<int8_t>(output);
   int max_abs_diff = 0;
+#ifdef CH582F_CONV_C2
+  static_assert(kChannels % 2 == 0);
+  // For a full window, distribute the input zero point across the weights
+  // once per channel. Padded pixels use the clipped path below.
+  int32_t correction[kChannels] = {};
+  for (int tap = 0; tap < 9; ++tap) {
+    for (int ch = 0; ch < kChannels; ++ch) {
+      correction[ch] += weight_data[tap * kChannels + ch];
+    }
+  }
+  for (auto& value : correction) value *= params.input_offset;
+#endif
   for (int y = 0; y < kOutputHeight; ++y) {
     const int origin_y = 2 * y - kPadTop;
     const int first_y = std::max(0, -origin_y);
@@ -67,6 +86,51 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
       const int origin_x = x * kStrideWidth - kPadLeft;
       const int first_x = std::max(0, -origin_x);
       const int end_x = std::min(3, kWidth - origin_x);
+#ifdef CH582F_CONV_C2
+      if (first_y == 0 && end_y == 3 && first_x == 0 && end_x == 3) {
+        constexpr int kRow = kWidth * kChannels;
+        const auto* patch = input_data + (origin_y * kWidth + origin_x) * kChannels;
+        auto* result = output_data + (y * kOutputWidth + x) * kChannels;
+        const auto finish = [&](int ch, int32_t sum) {
+          int32_t acc = tflite::MultiplyByQuantizedMultiplier(
+              sum + bias_data[ch], data.per_channel_output_multiplier[ch],
+              data.per_channel_output_shift[ch]);
+          acc += params.output_offset;
+          acc = std::max(acc, params.quantized_activation_min);
+          acc = std::min(acc, params.quantized_activation_max);
+          if constexpr (Compare) {
+            const int diff = acc - result[ch];
+            max_abs_diff = std::max(max_abs_diff, diff < 0 ? -diff : diff);
+          } else {
+            result[ch] = static_cast<int8_t>(acc);
+          }
+        };
+        // Keep two sums in registers for all nine taps instead of updating an
+        // array of partial sums after every tap.
+        for (int ch = 0; ch < kChannels; ch += 2) {
+          const auto* in = patch + ch;
+          const auto* w = weight_data + ch;
+          int32_t acc0 = correction[ch];
+          int32_t acc1 = correction[ch + 1];
+          const auto tap = [&](int input_offset, int weight_offset) {
+            acc0 += in[input_offset] * w[weight_offset];
+            acc1 += in[input_offset + 1] * w[weight_offset + 1];
+          };
+          tap(0, 0);
+          tap(kChannels, kChannels);
+          tap(2 * kChannels, 2 * kChannels);
+          tap(kRow, 3 * kChannels);
+          tap(kRow + kChannels, 4 * kChannels);
+          tap(kRow + 2 * kChannels, 5 * kChannels);
+          tap(2 * kRow, 6 * kChannels);
+          tap(2 * kRow + kChannels, 7 * kChannels);
+          tap(2 * kRow + 2 * kChannels, 8 * kChannels);
+          finish(ch, acc0);
+          finish(ch + 1, acc1);
+        }
+        continue;
+      }
+#endif
       int32_t sums[kChannels] = {};
       // Clip the window once per pixel, then traverse contiguous channels.
       for (int ky = first_y; ky < end_y; ++ky) {
@@ -115,6 +179,8 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   if (pointwise::Matches(*node, 22, 6, 8, 23)) {
     return EvalNode<Compare, 5, 7, 10, 32, 2>(context, node);
   }
+#endif
+#if defined(CH582F_DEPTHWISE_ALL) && !defined(CH582F_CONV_C2)
   constexpr bool kCompareNode1 = false;
 #else
   constexpr bool kCompareNode1 = Compare;
@@ -122,7 +188,12 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   if (pointwise::Matches(*node, 18, 14, 16, 19)) {
     return EvalNode<kCompareNode1, 1, 27, 20, 12, 1>(context, node);
   }
+#ifdef CH582F_CONV_C2
+  MicroPrintf("conv_c2: unsupported DEPTHWISE_CONV_2D node");
+  return kTfLiteError;
+#else
   return tflite::Register_DEPTHWISE_CONV_2D().invoke(context, node);
+#endif
 }
 
 inline TFLMRegistration Registration() {

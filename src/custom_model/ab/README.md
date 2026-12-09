@@ -50,3 +50,92 @@ python3 src/custom_model/ab/compare.py --trace "$LOG/reference-trace.log" "$LOG/
 两对固件各有 17/17 条最终 INT8 输出与对应参考版逐值一致，最大绝对差为 0，输入校验值和输出量化参数也一致。
 诊断版的 187 条节点输出校验值（17 条记录 × 11 个节点）全部一致。
 以上结果验证了本批合成输入的输出一致性，任务准确率需要另用带标签的真实样本评估。
+
+## C1：节点 2 双通道累加
+
+`AB=node2-pair` 在 B（`AB=optimized`）的基础上，只将节点 2 的 `1×1` INT8 卷积改成两个输出通道共用一次输入读取和输入零点校正。两个累加器分别使用原来的权重和偏置，保留各通道的量化乘数、移位和激活范围。节点 4、6 继续使用 B 的卷积内核。
+
+### 构建和验收
+
+```bash
+# 精确比对节点 2 与 TFLM 参考实现的每个 INT8 输出
+make -j8 EXAMPLE=custom_model OPT=O2 POINTWISE=2 NODE2_PAIR=1
+
+# B/C1 整轮测速（无 profiler）
+make -j8 EXAMPLE=custom_model OPT=O2 AB=optimized
+make -j8 EXAMPLE=custom_model OPT=O2 AB=node2-pair
+
+# C1 逐节点 profiler（在 B 的完整算子组合上启用实验）
+make -j8 EXAMPLE=custom_model OPT=O2 PROFILE=1 \
+  POINTWISE=1 POINTWISE_NODE4=1 POINTWISE_NODE6=1 \
+  STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 MEAN_NODE7=1 NODE2_PAIR=1
+```
+
+以 `obj/custom_model/O2/` 为起点，烧录目录如下。每个目录下的固件文件名均为 `CH582F_LiteRT.hex`。
+
+| 固件 | 目录 | 看什么 |
+| --- | --- | --- |
+| 节点 2 逐值对照 | `pointwise-check/node2-pair/` | 四组分别报告 `conv_check node=2 elements=6720 max_abs_diff=0`，最后报告 `conv_check: all patterns passed` |
+| B 整轮测速 | `ab/optimized/` | 采集到 `ab_end,17`，保存为 `build/b.log` |
+| C1 整轮测速 | `ab/node2-pair/` | 采集到 `ab_end,17`，保存为 `build/c1.log` |
+| C1 profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/node2-pair/` | 至少采集到第 6 轮 `profile_total`，保存为 `build/c1-profile.log` |
+
+烧录和采集沿用上文。对照 B/C1 的 17 条最终 INT8 输出以及整轮耗时：
+
+```bash
+python3 src/custom_model/ab/compare.py --baseline optimized --candidate node2-pair \
+  build/b.log build/c1.log
+```
+
+也可以给 B 和 C1 的测速命令同时加 `AB_TRACE=1`，用各自的 `*-trace/` 固件采集日志，并在比较命令中加 `--trace`，检查所有节点的输出校验值。
+
+把 C1 profiler 日志加进热力图：
+
+```bash
+python3 src/custom_model/profile/heatmap.py \
+  B=src/custom_model/profile/model-b-sample.csv C1=build/c1-profile.log \
+  --svg build/model-b-c1-heatmap.svg
+```
+
+以 B 的节点 2 历史记录 **169.908 ms** 检查方向，以同板复测的 B/C1 整轮中位数判断是否有收益。B 的历史整轮中位数为 **586.359 ms**。两组数据分别来自打开和关闭 profiler 的固件。
+
+### 编译检查
+
+GCC 8.2.0 `-O2` 已成功生成逐值对照、测速和 profiler 固件。关闭 profiler 时，Flash 从 B 的 154,012 B 增至 C1 的 154,092 B，链接器报告的 RAM 都是 21,648 B。反汇编中，C1 的点积内循环每次读取一个输入和两个权重，一次零点校正供两次乘法使用，循环内没有栈读写。节点输出和实机耗时待上板验证。
+
+## C2：全部卷积节点
+
+`AB=conv-c2` 覆盖模型里四个 `CONV_2D` 节点（0、2、4、6）和三个 `DEPTHWISE_CONV_2D` 节点（1、3、5）。普通卷积每次计算两个输出通道，共用一次输入读取和零点校正。深度卷积对完整的 `3×3` 窗口预先合并输入零点校正，以两个通道为一组展开九个乘加；边缘继续按有效窗口计算。C2 沿用 B 的 `MEAN`，全连接和 `LOGISTIC` 保持 TFLM 通用实现。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 AB=reference
+make -j8 EXAMPLE=custom_model OPT=O2 AB=conv-c2
+
+C2_FLAGS=(EXAMPLE=custom_model OPT=O2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+          STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 CONV_C2=1)
+make -j8 "${C2_FLAGS[@]}" POINTWISE=2
+make -j8 "${C2_FLAGS[@]}" POINTWISE=1 MEAN_NODE7=1 PROFILE=1
+```
+
+| 固件 | `obj/custom_model/O2/` 下的 HEX 目录 | 采集日志 |
+| --- | --- | --- |
+| C2 七节点逐值检查 | `pointwise-check/node6/stem/depthwise1/all/conv-c2/` | `check.log` |
+| A（TFLM 通用实现）整轮测速 | `ab/reference/` | `a.log` |
+| C2 整轮测速 | `ab/conv-c2/` | `c2.log` |
+| C2 profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/conv-c2/` | `c2-profile.log` |
+
+逐值检查固件在四种输入下，将七个节点的每个 INT8 输出与同一算子的 TFLM 参考结果比较。每种输入应有七条 `max_abs_diff=0`，最终打印 `conv_check: all patterns passed`。A 和 C2 的测速日志各采集一批，以 `ab_end,17` 为结束；profiler 日志至少包含第 1–6 轮。
+
+```bash
+LOG="$PWD/build/conv-c2/board"
+python3 src/custom_model/ab/compare.py --candidate conv-c2 "$LOG/a.log" "$LOG/c2.log"
+python3 src/custom_model/ab/compare.py --baseline node2-pair --candidate conv-c2 \
+  build/node2-pair/board/c1.log "$LOG/c2.log"
+python3 src/custom_model/profile/heatmap.py \
+  A=src/custom_model/profile/model-a-sample.csv \
+  B=src/custom_model/profile/model-b-sample.csv \
+  C1=build/node2-pair/board/c1-profile.log C2="$LOG/c2-profile.log" \
+  --svg "$LOG/heatmap.svg"
+```
+
+整轮比较使用关闭 profiler 的第 2–6 轮耗时中位数，并逐值对比 17 条最终输出。热力图脚本另给出带 profiler 的逐节点、按算子汇总的耗时及相邻版本加速倍数。如果还需要 A→C2 的直接算子加速比，可只传入 A 和 C2 两列。C1 及 A/B profiler 的日志来自此前的同类实验，重测可缩小不同采集批次带来的差异。

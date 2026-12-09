@@ -188,7 +188,13 @@ int main() {
     }
 #else
     MicroPrintf("conv_check pattern=%u", pattern);
-#ifdef CH582F_DEPTHWISE_NODE1
+#if defined(CH582F_CONV_C2)
+    pointwise::checked_nodes = 0;
+    depthwise_fast::checked_nodes = 0;
+    if (interpreter.Invoke() != kTfLiteOk ||
+        pointwise::checked_nodes != pointwise::kExpectedChecks ||
+        depthwise_fast::checked_nodes != depthwise_fast::kExpectedChecks) {
+#elif defined(CH582F_DEPTHWISE_NODE1)
     depthwise_fast::checked_nodes = 0;
     if (interpreter.Invoke() != kTfLiteOk ||
         depthwise_fast::checked_nodes != depthwise_fast::kExpectedChecks) {

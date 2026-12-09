@@ -9,6 +9,37 @@
 namespace pointwise {
 
 inline bool checked = false;
+#ifdef CH582F_CONV_C2
+inline unsigned checked_nodes = 0;
+inline constexpr unsigned kExpectedChecks = (1u << 0) | (1u << 2) |
+                                            (1u << 4) | (1u << 6);
+
+// Adjacent filters share the same input patch. The interior needs no clipping.
+inline void StemPair(const int8_t* input, const int8_t* w, int y, int x,
+                     int32_t offset, int32_t& acc0, int32_t& acc1) {
+  constexpr int kHeight = 53;
+  constexpr int kWidth = 40;
+  const auto add = [&](int8_t in, int k) {
+    const int32_t value = in + offset;
+    acc0 += w[k] * value;
+    acc1 += w[9 + k] * value;
+  };
+  if (y >= 0 && y + 2 < kHeight && x >= 0 && x + 2 < kWidth) {
+    for (int ky = 0; ky < 3; ++ky) {
+      const auto* row = input + (y + ky) * kWidth + x;
+      add(row[0], 3 * ky);
+      add(row[1], 3 * ky + 1);
+      add(row[2], 3 * ky + 2);
+    }
+  } else {
+    for (int ky = std::max(0, -y); ky < std::min(3, kHeight - y); ++ky) {
+      for (int kx = std::max(0, -x); kx < std::min(3, kWidth - x); ++kx) {
+        add(input[(y + ky) * kWidth + x + kx], 3 * ky + kx);
+      }
+    }
+  }
+}
+#endif
 
 inline bool Matches(const TfLiteNode& node, int input, int weights, int bias,
                     int output) {
@@ -84,7 +115,12 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
                   Node);
       return kTfLiteError;
     }
+#ifdef CH582F_CONV_C2
+    MicroPrintf("conv_c2: node %d did not meet fast path conditions", Node);
+    return kTfLiteError;
+#else
     return reference(context, node);
+#endif
   }
 
   if constexpr (Compare) {
@@ -98,7 +134,57 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
   auto* output_data = GetTensorData<int8_t>(output);
   const int pixels = out.Dims(0) * out.Dims(1) * out.Dims(2);
   int max_abs_diff = 0;
+#ifdef CH582F_CONV_C2
+  constexpr bool kPair = true;
+#elif defined(CH582F_NODE2_PAIR)
+  constexpr bool kPair = Node == 2;
+#endif
   for (int pixel = 0; pixel < pixels; ++pixel) {
+#if defined(CH582F_NODE2_PAIR) || defined(CH582F_CONV_C2)
+    if constexpr (kPair) {
+      static_assert(kOutputDepth % 2 == 0);
+      constexpr int kFilterSize = kWindow * kWindow * kInputDepth;
+      for (int channel = 0; channel < kOutputDepth; channel += 2) {
+        const auto* weights0 = weight_data + channel * kFilterSize;
+        int32_t acc0 = 0;
+        int32_t acc1 = 0;
+#ifdef CH582F_CONV_C2
+        if constexpr (kStem) {
+          StemPair(input_data, weights0, 2 * (pixel / 20) - 1,
+                   2 * (pixel % 20), params.input_offset, acc0, acc1);
+        } else
+#endif
+        {
+          const auto* input_pixel = input_data + pixel * kInputDepth;
+          const auto* weights1 = weights0 + kInputDepth;
+          for (int i = 0; i < kInputDepth; ++i) {
+            const int32_t value = input_pixel[i] + params.input_offset;
+            acc0 += weights0[i] * value;
+            acc1 += weights1[i] * value;
+          }
+        }
+        const auto finish = [&](int ch, int32_t acc) {
+          acc += bias_data[ch];
+          acc = tflite::MultiplyByQuantizedMultiplier(
+              acc, data.per_channel_output_multiplier[ch],
+              data.per_channel_output_shift[ch]);
+          acc += params.output_offset;
+          acc = std::max(acc, params.quantized_activation_min);
+          acc = std::min(acc, params.quantized_activation_max);
+          const int index = pixel * kOutputDepth + ch;
+          if constexpr (Compare) {
+            const int diff = acc - output_data[index];
+            max_abs_diff = std::max(max_abs_diff, diff < 0 ? -diff : diff);
+          } else {
+            output_data[index] = static_cast<int8_t>(acc);
+          }
+        };
+        finish(channel, acc0);
+        finish(channel + 1, acc1);
+      }
+      continue;
+    }
+#endif
     for (int channel = 0; channel < kOutputDepth; ++channel) {
       int32_t acc = 0;
       if constexpr (kStem) {
@@ -133,12 +219,29 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
                 pixels * kOutputDepth, max_abs_diff);
     if (max_abs_diff != 0) return kTfLiteError;
     checked = true;
+#ifdef CH582F_CONV_C2
+    checked_nodes |= 1u << Node;
+#endif
   }
   return kTfLiteOk;
 }
 
 template <bool Compare>
 TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
+#ifdef CH582F_CONV_C2
+  if (Matches(*node, 0, 17, 15, 18)) {
+    return EvalConv<0, 1, 12, Compare>(context, node);
+  }
+  if (Matches(*node, 19, 13, 11, 20)) {
+    return EvalConv<2, 12, 24, Compare>(context, node);
+  }
+  if (Matches(*node, 21, 9, 7, 22)) {
+    return EvalConv<4, 24, 32, Compare>(context, node);
+  }
+  if (Matches(*node, 23, 5, 4, 24)) {
+    return EvalConv<6, 32, 48, Compare>(context, node);
+  }
+#else
 #ifdef CH582F_STEM_CONV
   if (Matches(*node, 0, 17, 15, 18)) {
     return EvalConv<0, 1, 12, Compare>(context, node);
@@ -166,12 +269,18 @@ TfLiteStatus Eval(TfLiteContext* context, TfLiteNode* node) {
   if (Matches(*node, 19, 13, 11, 20)) {
     return EvalConv<2, 12, 24, kCompareNode2>(context, node);
   }
+#endif
+#ifdef CH582F_CONV_C2
+  MicroPrintf("conv_c2: unsupported CONV_2D node");
+  return kTfLiteError;
+#else
   return tflite::Register_CONV_2D().invoke(context, node);
+#endif
 }
 
 inline TFLMRegistration Registration() {
   auto registration = tflite::Register_CONV_2D();
-#ifdef CH582F_DEPTHWISE_NODE1
+#if defined(CH582F_DEPTHWISE_NODE1) && !defined(CH582F_CONV_C2)
   registration.invoke = Eval<false>;
 #else
   registration.invoke = Eval<CH582F_POINTWISE_MODE == 2>;
