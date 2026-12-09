@@ -207,3 +207,66 @@ python3 src/custom_model/profile/heatmap.py \
 C3 的整轮中位数为 **438.285 ms**（关闭 profiler），节点 4、6 的平均耗时分别为 **73.629 ms**、**39.758 ms**（开启 profiler）。
 
 GCC 8.2.0 `-O2` 编译通过。反汇编确认节点 4、6 的每对输出通道分别从 24、32 次循环降到 6、8 次，循环内没有栈读写。测速固件比 C3 多 160 B Flash，链接器报告 RAM 仍为 21,648 B。实机输出和耗时待采集。
+
+## D：卷积预计算零点修正，深度卷积复用相邻窗口
+
+`AB=conv-d` 从 C4 同时启用两项实验。节点 0、2、4、6 的完整卷积窗口使用每次调用预计算的通道零点修正；节点 0 的裁剪窗口继续逐项修正。节点 1、3、5 的深度卷积在两个相邻窗口均完整时一起计算：横向步幅为 1 时复用 6 个输入，步幅为 2 时复用 3 个输入。裁剪窗口和落单窗口使用 C4 路径。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 AB=conv-d
+D_FLAGS=(EXAMPLE=custom_model OPT=O2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+         STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 CONV_C2=1 POINTWISE_UNROLL4=1
+         CONV_ZERO_POINT=1 DEPTHWISE_SPATIAL_PAIR=1)
+make -j8 "${D_FLAGS[@]}" POINTWISE=2
+make -j8 "${D_FLAGS[@]}" POINTWISE=1 MEAN_NODE7=1 PROFILE=1
+```
+
+| 固件 | `obj/custom_model/O2/` 下的 HEX 目录 | 采集日志 |
+| --- | --- | --- |
+| D 七节点逐值检查 | `pointwise-check/node6/stem/depthwise1/all/conv-c2/pointwise-unroll4/conv-zero-point/depthwise-spatial-pair/` | `check.log` |
+| D 整轮测速 | `ab/conv-d/` | `d.log` |
+| D profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/conv-c2/pointwise-unroll4/conv-zero-point/depthwise-spatial-pair/` | `d-profile.log` |
+
+分别采集到 `conv_check: all patterns passed`、`ab_end,17` 和 `profile_total,6,...`。整轮以关闭 profiler 的 `Invoke()` 中位数为准，逐节点与算子耗时使用 profiler 日志。
+
+```bash
+C4_LOG="$PWD/build/pointwise-unroll4/board"
+LOG="$PWD/build/conv-d/board"
+python3 src/custom_model/ab/compare.py --baseline pointwise-unroll4 --candidate conv-d \
+  "$C4_LOG/c4.log" "$LOG/d.log"
+python3 src/custom_model/profile/heatmap.py \
+  C4="$C4_LOG/c4-profile.log" D="$LOG/d-profile.log" --svg "$LOG/c4-vs-d.svg"
+```
+
+验收要求：七个卷积节点四组输入逐值一致，17 组整轮输出一致，且整轮中位数较 C4 的 424.040 ms 至少降低 5%（不高于 402.838 ms）。
+
+### 单独验证深度卷积双窗口复用
+
+`AB=c4-depthwise-pair` 保留 C4 的普通卷积，只启用节点 1、3、5 的双窗口复用。用同一块板与 C4、D 对比，区分两项优化各自对整轮的影响。Flash 用关闭 profiler 的三份固件比较。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 AB=c4-depthwise-pair
+DW_FLAGS=(EXAMPLE=custom_model OPT=O2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+          STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 CONV_C2=1 POINTWISE_UNROLL4=1
+          CONV_ZERO_POINT=0 DEPTHWISE_SPATIAL_PAIR=1)
+make -j8 "${DW_FLAGS[@]}" POINTWISE=2
+make -j8 "${DW_FLAGS[@]}" POINTWISE=1 MEAN_NODE7=1 PROFILE=1
+```
+
+| 固件 | `obj/custom_model/O2/` 下的 HEX 目录 | 采集日志 |
+| --- | --- | --- |
+| 七节点逐值检查 | `pointwise-check/node6/stem/depthwise1/all/conv-c2/pointwise-unroll4/depthwise-spatial-pair/` | `check.log` |
+| 整轮测速 | `ab/c4-depthwise-pair/` | `c4-depthwise-pair.log` |
+| profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/conv-c2/pointwise-unroll4/depthwise-spatial-pair/` | `c4-depthwise-pair-profile.log` |
+
+```bash
+C4_LOG="$PWD/build/pointwise-unroll4/board"
+D_LOG="$PWD/build/conv-d/board"
+LOG="$PWD/build/c4-depthwise-pair/board"
+python3 src/custom_model/ab/compare.py --baseline pointwise-unroll4 --candidate c4-depthwise-pair \
+  "$C4_LOG/c4.log" "$LOG/c4-depthwise-pair.log"
+python3 src/custom_model/ab/compare.py --baseline conv-d --candidate c4-depthwise-pair \
+  "$D_LOG/d.log" "$LOG/c4-depthwise-pair.log"
+python3 src/custom_model/profile/heatmap.py C4="$C4_LOG/c4-profile.log" \
+  D="$D_LOG/d-profile.log" DW="$LOG/c4-depthwise-pair-profile.log" --svg "$LOG/c4-d-dw.svg"
+```

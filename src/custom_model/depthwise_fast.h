@@ -91,7 +91,7 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
         constexpr int kRow = kWidth * kChannels;
         const auto* patch = input_data + (origin_y * kWidth + origin_x) * kChannels;
         auto* result = output_data + (y * kOutputWidth + x) * kChannels;
-        const auto finish = [&](int ch, int32_t sum) {
+        const auto finish = [&](int ch, int32_t sum, int output_index) {
           int32_t acc = tflite::MultiplyByQuantizedMultiplier(
               sum + bias_data[ch], data.per_channel_output_multiplier[ch],
               data.per_channel_output_shift[ch]);
@@ -99,12 +99,47 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
           acc = std::max(acc, params.quantized_activation_min);
           acc = std::min(acc, params.quantized_activation_max);
           if constexpr (Compare) {
-            const int diff = acc - result[ch];
+            const int diff = acc - result[output_index];
             max_abs_diff = std::max(max_abs_diff, diff < 0 ? -diff : diff);
           } else {
-            result[ch] = static_cast<int8_t>(acc);
+            result[output_index] = static_cast<int8_t>(acc);
           }
         };
+#ifdef CH582F_DEPTHWISE_SPATIAL_PAIR
+        static_assert(kStrideWidth == 1 || kStrideWidth == 2);
+        // The first window is in bounds. Pair only with another full window.
+        if (x + 1 < kOutputWidth && origin_x + kStrideWidth + 2 < kWidth) {
+          for (int ch = 0; ch < kChannels; ++ch) {
+            const auto* in = patch + ch;
+            const auto* w = weight_data + ch;
+            int32_t left = correction[ch];
+            int32_t right = left;
+            const auto row = [&](int input_row, int weight_row) {
+              const auto* p = in + input_row;
+              const auto* f = w + weight_row;
+              const int32_t w0 = f[0];
+              const int32_t w1 = f[kChannels];
+              const int32_t w2 = f[2 * kChannels];
+              const int32_t v1 = p[kChannels];
+              const int32_t v2 = p[2 * kChannels];
+              left += p[0] * w0 + v1 * w1 + v2 * w2;
+              if constexpr (kStrideWidth == 1) {
+                right += v1 * w0 + v2 * w1 + p[3 * kChannels] * w2;
+              } else {
+                right += v2 * w0 + p[3 * kChannels] * w1 +
+                         p[4 * kChannels] * w2;
+              }
+            };
+            row(0, 0);
+            row(kRow, 3 * kChannels);
+            row(2 * kRow, 6 * kChannels);
+            finish(ch, left, ch);
+            finish(ch, right, kChannels + ch);
+          }
+          ++x;
+          continue;
+        }
+#endif
         // Keep two sums in registers for all nine taps instead of updating an
         // array of partial sums after every tap.
         for (int ch = 0; ch < kChannels; ch += 2) {
@@ -125,8 +160,8 @@ TfLiteStatus EvalNode(TfLiteContext* context, TfLiteNode* node) {
           tap(2 * kRow, 6 * kChannels);
           tap(2 * kRow + kChannels, 7 * kChannels);
           tap(2 * kRow + 2 * kChannels, 8 * kChannels);
-          finish(ch, acc0);
-          finish(ch + 1, acc1);
+          finish(ch, acc0, ch);
+          finish(ch + 1, acc1, ch + 1);
         }
         continue;
       }

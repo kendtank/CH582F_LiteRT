@@ -15,26 +15,35 @@ inline constexpr unsigned kExpectedChecks = (1u << 0) | (1u << 2) |
                                             (1u << 4) | (1u << 6);
 
 // Adjacent filters share the same input patch. The interior needs no clipping.
-inline void StemPair(const int8_t* input, const int8_t* w, int y, int x,
-                     int32_t offset, int32_t& acc0, int32_t& acc1) {
+inline void StemPair(const int8_t* input, const int8_t* w,
+#ifdef CH582F_CONV_ZERO_POINT
+                     const int32_t* correction,
+#endif
+                     int y, int x, int32_t offset, int32_t& acc0, int32_t& acc1) {
   constexpr int kHeight = 53;
   constexpr int kWidth = 40;
-  const auto add = [&](int8_t in, int k) {
-    const int32_t value = in + offset;
+  const auto add = [&](int32_t value, int k) {
     acc0 += w[k] * value;
     acc1 += w[9 + k] * value;
   };
   if (y >= 0 && y + 2 < kHeight && x >= 0 && x + 2 < kWidth) {
+#ifdef CH582F_CONV_ZERO_POINT
+    acc0 = correction[0];
+    acc1 = correction[1];
+    constexpr int32_t full_offset = 0;
+#else
+    const int32_t full_offset = offset;
+#endif
     for (int ky = 0; ky < 3; ++ky) {
       const auto* row = input + (y + ky) * kWidth + x;
-      add(row[0], 3 * ky);
-      add(row[1], 3 * ky + 1);
-      add(row[2], 3 * ky + 2);
+      add(row[0] + full_offset, 3 * ky);
+      add(row[1] + full_offset, 3 * ky + 1);
+      add(row[2] + full_offset, 3 * ky + 2);
     }
   } else {
     for (int ky = std::max(0, -y); ky < std::min(3, kHeight - y); ++ky) {
       for (int kx = std::max(0, -x); kx < std::min(3, kWidth - x); ++kx) {
-        add(input[(y + ky) * kWidth + x + kx], 3 * ky + kx);
+        add(input[(y + ky) * kWidth + x + kx] + offset, 3 * ky + kx);
       }
     }
   }
@@ -133,6 +142,20 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
   const auto* bias_data = GetTensorData<int32_t>(bias);
   auto* output_data = GetTensorData<int8_t>(output);
   const int pixels = out.Dims(0) * out.Dims(1) * out.Dims(2);
+#if defined(CH582F_NODE2_PAIR) || defined(CH582F_CONV_C2)
+  constexpr int kFilterSize = kWindow * kWindow * kInputDepth;
+#endif
+#ifdef CH582F_CONV_ZERO_POINT
+  // A full window uses the same zero point correction at every pixel.
+  int32_t correction[kOutputDepth];
+  for (int ch = 0; ch < kOutputDepth; ++ch) {
+    int32_t sum = 0;
+    for (int i = 0; i < kFilterSize; ++i) {
+      sum += weight_data[ch * kFilterSize + i];
+    }
+    correction[ch] = sum * params.input_offset;
+  }
+#endif
   int max_abs_diff = 0;
 #ifdef CH582F_CONV_C2
   constexpr bool kPair = true;
@@ -143,20 +166,30 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
 #if defined(CH582F_NODE2_PAIR) || defined(CH582F_CONV_C2)
     if constexpr (kPair) {
       static_assert(kOutputDepth % 2 == 0);
-      constexpr int kFilterSize = kWindow * kWindow * kInputDepth;
       for (int channel = 0; channel < kOutputDepth; channel += 2) {
         const auto* weights0 = weight_data + channel * kFilterSize;
         int32_t acc0 = 0;
         int32_t acc1 = 0;
 #ifdef CH582F_CONV_C2
         if constexpr (kStem) {
-          StemPair(input_data, weights0, 2 * (pixel / 20) - 1,
-                   2 * (pixel % 20), params.input_offset, acc0, acc1);
+          StemPair(input_data, weights0,
+#ifdef CH582F_CONV_ZERO_POINT
+                   correction + channel,
+#endif
+                   2 * (pixel / 20) - 1, 2 * (pixel % 20),
+                   params.input_offset, acc0, acc1);
         } else
 #endif
         {
           const auto* input_pixel = input_data + pixel * kInputDepth;
           const auto* weights1 = weights0 + kInputDepth;
+#ifdef CH582F_CONV_ZERO_POINT
+          acc0 = correction[channel];
+          acc1 = correction[channel + 1];
+          constexpr int32_t dot_offset = 0;
+#else
+          const int32_t dot_offset = params.input_offset;
+#endif
 #if defined(CH582F_NODE2_UNROLL4) || defined(CH582F_POINTWISE_UNROLL4)
 #ifdef CH582F_POINTWISE_UNROLL4
           constexpr bool kUnroll = Node == 2 || Node == 4 || Node == 6;
@@ -166,7 +199,7 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
           if constexpr (kUnroll) {
             static_assert(kInputDepth % 4 == 0);
             const auto accumulate = [&](int i) {
-              const int32_t value = input_pixel[i] + params.input_offset;
+              const int32_t value = input_pixel[i] + dot_offset;
               acc0 += weights0[i] * value;
               acc1 += weights1[i] * value;
             };
@@ -180,7 +213,7 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
 #endif
           {
             for (int i = 0; i < kInputDepth; ++i) {
-              const int32_t value = input_pixel[i] + params.input_offset;
+              const int32_t value = input_pixel[i] + dot_offset;
               acc0 += weights0[i] * value;
               acc1 += weights1[i] * value;
             }
