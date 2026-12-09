@@ -157,10 +157,33 @@ TfLiteStatus EvalConv(TfLiteContext* context, TfLiteNode* node) {
         {
           const auto* input_pixel = input_data + pixel * kInputDepth;
           const auto* weights1 = weights0 + kInputDepth;
-          for (int i = 0; i < kInputDepth; ++i) {
-            const int32_t value = input_pixel[i] + params.input_offset;
-            acc0 += weights0[i] * value;
-            acc1 += weights1[i] * value;
+#if defined(CH582F_NODE2_UNROLL4) || defined(CH582F_POINTWISE_UNROLL4)
+#ifdef CH582F_POINTWISE_UNROLL4
+          constexpr bool kUnroll = Node == 2 || Node == 4 || Node == 6;
+#else
+          constexpr bool kUnroll = Node == 2;
+#endif
+          if constexpr (kUnroll) {
+            static_assert(kInputDepth % 4 == 0);
+            const auto accumulate = [&](int i) {
+              const int32_t value = input_pixel[i] + params.input_offset;
+              acc0 += weights0[i] * value;
+              acc1 += weights1[i] * value;
+            };
+            for (int i = 0; i < kInputDepth; i += 4) {
+              accumulate(i);
+              accumulate(i + 1);
+              accumulate(i + 2);
+              accumulate(i + 3);
+            }
+          } else
+#endif
+          {
+            for (int i = 0; i < kInputDepth; ++i) {
+              const int32_t value = input_pixel[i] + params.input_offset;
+              acc0 += weights0[i] * value;
+              acc1 += weights1[i] * value;
+            }
           }
         }
         const auto finish = [&](int ch, int32_t acc) {

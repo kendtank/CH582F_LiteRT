@@ -7,7 +7,8 @@ from statistics import median
 
 SAMPLES = 17
 NODES = 11
-VARIANTS = ("reference", "optimized", "node2-pair", "conv-c2")
+VARIANTS = ("reference", "optimized", "node2-pair", "conv-c2",
+            "node2-unroll4", "pointwise-unroll4")
 
 
 def load(path, variant, trace):

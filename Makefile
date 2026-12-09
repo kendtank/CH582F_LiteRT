@@ -15,17 +15,21 @@ AB ?=
 AB_TRACE ?= 0
 NODE2_PAIR ?= 0
 CONV_C2 ?= 0
+NODE2_UNROLL4 ?= 0
+POINTWISE_UNROLL4 ?= 0
 ifneq ($(AB),)
 ifneq ($(EXAMPLE)/$(OPT),custom_model/O2)
 $(error AB requires EXAMPLE=custom_model OPT=O2.)
 endif
-ifneq ($(filter $(AB),optimized node2-pair conv-c2),)
+ifneq ($(filter $(AB),optimized node2-pair conv-c2 node2-unroll4 pointwise-unroll4),)
 ifeq ($(AB),node2-pair)
 override NODE2_PAIR := 1
 else
 override NODE2_PAIR := 0
 endif
-override CONV_C2 := $(if $(filter conv-c2,$(AB)),1,0)
+override CONV_C2 := $(if $(filter conv-c2 node2-unroll4 pointwise-unroll4,$(AB)),1,0)
+override NODE2_UNROLL4 := $(if $(filter node2-unroll4,$(AB)),1,0)
+override POINTWISE_UNROLL4 := $(if $(filter pointwise-unroll4,$(AB)),1,0)
 override POINTWISE := 1
 override POINTWISE_NODE4 := 1
 override POINTWISE_NODE6 := 1
@@ -34,6 +38,8 @@ override DEPTHWISE_NODE1 := 1
 override DEPTHWISE_ALL := 1
 override MEAN_NODE7 := 1
 else ifeq ($(AB),reference)
+override POINTWISE_UNROLL4 := 0
+override NODE2_UNROLL4 := 0
 override CONV_C2 := 0
 override NODE2_PAIR := 0
 override POINTWISE := 0
@@ -44,7 +50,7 @@ override DEPTHWISE_NODE1 := 0
 override DEPTHWISE_ALL := 0
 override MEAN_NODE7 := 0
 else
-$(error AB must be reference, optimized, node2-pair, or conv-c2.)
+$(error AB must be reference, optimized, node2-pair, conv-c2, node2-unroll4, or pointwise-unroll4.)
 endif
 override FC_NODES := 0
 override PROFILE := 0
@@ -142,6 +148,22 @@ CONV_C2_FLAGS := -DCH582F_CONV_C2
 else ifneq ($(CONV_C2),0)
 $(error CONV_C2 must be 0 or 1.)
 endif
+ifeq ($(NODE2_UNROLL4),1)
+ifneq ($(CONV_C2),1)
+$(error NODE2_UNROLL4=1 requires CONV_C2=1.)
+endif
+NODE2_UNROLL4_FLAGS := -DCH582F_NODE2_UNROLL4
+else ifneq ($(NODE2_UNROLL4),0)
+$(error NODE2_UNROLL4 must be 0 or 1.)
+endif
+ifeq ($(POINTWISE_UNROLL4),1)
+ifneq ($(CONV_C2)/$(NODE2_UNROLL4),1/0)
+$(error POINTWISE_UNROLL4=1 requires CONV_C2=1 and NODE2_UNROLL4=0.)
+endif
+POINTWISE_UNROLL4_FLAGS := -DCH582F_POINTWISE_UNROLL4
+else ifneq ($(POINTWISE_UNROLL4),0)
+$(error POINTWISE_UNROLL4 must be 0 or 1.)
+endif
 MEAN_NODE7 ?= 0
 ifneq ($(MEAN_NODE7),0)
 ifeq ($(filter $(MEAN_NODE7),1 2),)
@@ -166,7 +188,7 @@ ifeq ($(FC_NODES)/$(PROFILE),2/1)
 $(error FC_NODES=2 cannot be used for profiling.)
 endif
 endif
-OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)$(if $(filter 1,$(FC_NODES)),/fc89)$(if $(filter 2,$(FC_NODES)),/fc89-check)$(if $(filter 1,$(NODE2_PAIR)),/node2-pair)$(if $(filter 1,$(CONV_C2)),/conv-c2)
+OBJDIR ?= $(PROJECT_ROOT)/obj$(if $(filter-out hello_world,$(EXAMPLE)),/$(EXAMPLE))$(if $(filter O2,$(OPT)),/O2)$(if $(filter 1,$(PROFILE)),/profile)$(if $(filter 1,$(POINTWISE)),/pointwise)$(if $(filter 2,$(POINTWISE)),/pointwise-check)$(if $(filter 1,$(POINTWISE_NODE6)),/node6,$(if $(filter 1,$(POINTWISE_NODE4)),/node4))$(if $(filter 1,$(STEM_CONV)),/stem)$(if $(filter 1,$(DEPTHWISE_NODE1)),/depthwise1)$(if $(filter 1,$(DEPTHWISE_ALL)),/all)$(if $(filter 1,$(MEAN_NODE7)),/mean7)$(if $(filter 2,$(MEAN_NODE7)),/mean7-check)$(if $(filter 1,$(FC_NODES)),/fc89)$(if $(filter 2,$(FC_NODES)),/fc89-check)$(if $(filter 1,$(NODE2_PAIR)),/node2-pair)$(if $(filter 1,$(CONV_C2)),/conv-c2)$(if $(filter 1,$(NODE2_UNROLL4)),/node2-unroll4)$(if $(filter 1,$(POINTWISE_UNROLL4)),/pointwise-unroll4)
 ifneq ($(AB),)
 OBJDIR := $(PROJECT_ROOT)/obj/custom_model/O2/ab/$(AB)$(if $(filter 1,$(AB_TRACE)),-trace)
 endif
@@ -231,7 +253,7 @@ ifneq ($(shell $(CC) -dumpfullversion),8.2.0)
 $(error POINTWISE requires GCC 8.2.0.)
 endif
 endif
-$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE) $(NODE4_FLAGS) $(NODE6_FLAGS) $(STEM_FLAGS) $(DEPTHWISE_FLAGS) $(NODE2_PAIR_FLAGS) $(CONV_C2_FLAGS)
+$(OBJDIR)/src/custom_model/main.o: CXXFLAGS += -DCH582F_POINTWISE_MODE=$(POINTWISE) $(NODE4_FLAGS) $(NODE6_FLAGS) $(STEM_FLAGS) $(DEPTHWISE_FLAGS) $(NODE2_PAIR_FLAGS) $(CONV_C2_FLAGS) $(NODE2_UNROLL4_FLAGS) $(POINTWISE_UNROLL4_FLAGS)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/pointwise_conv.h
 ifeq ($(DEPTHWISE_NODE1),1)
 $(OBJDIR)/src/custom_model/main.o: $(PROJECT_ROOT)/src/custom_model/depthwise_fast.h

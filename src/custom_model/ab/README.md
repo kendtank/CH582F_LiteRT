@@ -139,3 +139,71 @@ python3 src/custom_model/profile/heatmap.py \
 ```
 
 整轮比较使用关闭 profiler 的第 2–6 轮耗时中位数，并逐值对比 17 条最终输出。热力图脚本另给出带 profiler 的逐节点、按算子汇总的耗时及相邻版本加速倍数。如果还需要 A→C2 的直接算子加速比，可只传入 A 和 C2 两列。C1 及 A/B profiler 的日志来自此前的同类实验，重测可缩小不同采集批次带来的差异。
+
+## C3：节点 2 点积每次展开四项
+
+`AB=node2-unroll4` 基于 C2，只调整节点 2 的双输出通道点积循环：12 个输入通道每次处理四项。保留累加顺序、输入零点修正、偏置和逐通道重新量化。节点 0、4、6 和三个深度卷积节点使用 C2 的代码。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 AB=node2-unroll4
+C3_FLAGS=(EXAMPLE=custom_model OPT=O2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+          STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 CONV_C2=1 NODE2_UNROLL4=1)
+make -j8 "${C3_FLAGS[@]}" POINTWISE=2
+make -j8 "${C3_FLAGS[@]}" POINTWISE=1 MEAN_NODE7=1 PROFILE=1
+```
+
+| 固件 | `obj/custom_model/O2/` 下的 HEX 目录 | 采集日志 |
+| --- | --- | --- |
+| C3 七节点逐值检查 | `pointwise-check/node6/stem/depthwise1/all/conv-c2/node2-unroll4/` | `check.log` |
+| C3 整轮测速 | `ab/node2-unroll4/` | `c3.log` |
+| C3 profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/conv-c2/node2-unroll4/` | `c3-profile.log` |
+
+检查固件每组应有七条 `max_abs_diff=0`，四组完成后打印 `conv_check: all patterns passed`。测速采集至 `ab_end,17`；profiler 采集至 `profile_total,6,...`。对照 C2 实测日志：
+
+```bash
+C2_LOG="$PWD/build/conv-c2/board"
+LOG="$PWD/build/node2-unroll4/board"
+python3 src/custom_model/ab/compare.py --baseline conv-c2 --candidate node2-unroll4 \
+  "$C2_LOG/c2.log" "$LOG/c3.log"
+python3 src/custom_model/profile/heatmap.py \
+  C2="$C2_LOG/c2-profile.log" C3="$LOG/c3-profile.log" \
+  --svg "$LOG/c2-vs-c3.svg"
+```
+
+C2 整轮中位数为 **454.197 ms**（关闭 profiler），节点 2 平均耗时为 **135.138 ms**（开启 profiler）。先核对逐值输出和 17 条最终结果，再用同一板上的测量判断展开是否值得保留。
+
+GCC 8.2.0 `-O2` 编译通过。关闭 profiler 时，C3 较 C2 增加 88 B Flash，链接器报告的 RAM 仍为 21,648 B。反汇编中每对输出通道的点积循环从 12 次迭代降到 3 次，循环体无栈读写，重新量化仍调用原函数。实机的输出和耗时待采集。
+
+## C4：全部 `1×1` 卷积每次展开四项
+
+`AB=pointwise-unroll4` 在 C3 的基础上，把节点 2 的四项展开推广到节点 4、6。三处输入通道分别为 12、24、32，均可整除 4。节点 0 的 `3×3` 卷积和三个深度卷积保留原实现。
+
+```bash
+make -j8 EXAMPLE=custom_model OPT=O2 AB=pointwise-unroll4
+C4_FLAGS=(EXAMPLE=custom_model OPT=O2 POINTWISE_NODE4=1 POINTWISE_NODE6=1
+          STEM_CONV=1 DEPTHWISE_NODE1=1 DEPTHWISE_ALL=1 CONV_C2=1 POINTWISE_UNROLL4=1)
+make -j8 "${C4_FLAGS[@]}" POINTWISE=2
+make -j8 "${C4_FLAGS[@]}" POINTWISE=1 MEAN_NODE7=1 PROFILE=1
+```
+
+| 固件 | `obj/custom_model/O2/` 下的 HEX 目录 | 采集日志 |
+| --- | --- | --- |
+| C4 七节点逐值检查 | `pointwise-check/node6/stem/depthwise1/all/conv-c2/pointwise-unroll4/` | `check.log` |
+| C4 整轮测速 | `ab/pointwise-unroll4/` | `c4.log` |
+| C4 profiler | `profile/pointwise/node6/stem/depthwise1/all/mean7/conv-c2/pointwise-unroll4/` | `c4-profile.log` |
+
+逐值检查每组应有七条 `max_abs_diff=0`，四组结束后打印 `conv_check: all patterns passed`。测速采集至 `ab_end,17`，profiler 采集至 `profile_total,6,...`。用 C3 板上日志比较：
+
+```bash
+C3_LOG="$PWD/build/node2-unroll4/board"
+LOG="$PWD/build/pointwise-unroll4/board"
+python3 src/custom_model/ab/compare.py --baseline node2-unroll4 --candidate pointwise-unroll4 \
+  "$C3_LOG/c3.log" "$LOG/c4.log"
+python3 src/custom_model/profile/heatmap.py \
+  C3="$C3_LOG/c3-profile.log" C4="$LOG/c4-profile.log" \
+  --svg "$LOG/c3-vs-c4.svg"
+```
+
+C3 的整轮中位数为 **438.285 ms**（关闭 profiler），节点 4、6 的平均耗时分别为 **73.629 ms**、**39.758 ms**（开启 profiler）。
+
+GCC 8.2.0 `-O2` 编译通过。反汇编确认节点 4、6 的每对输出通道分别从 24、32 次循环降到 6、8 次，循环内没有栈读写。测速固件比 C3 多 160 B Flash，链接器报告 RAM 仍为 21,648 B。实机输出和耗时待采集。
